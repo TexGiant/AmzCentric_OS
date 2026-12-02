@@ -66,6 +66,8 @@ Marketing Stream ──SNS──► SQS ──(every 10 min)──► stream_tra
 | `/api/hr/heartbeat` | session | Active minutes in the app (sent by the browser) |
 | `/api/hr/bot/requests` · `requests/{id}` · `day` · `month` | `HR_API_TOKEN` bearer | HR bot: read, approve within policy, escalate |
 | `/api/hr/punches` | `ATTENDANCE_TOKEN` bearer | Fingerprint machine bridge |
+| `/dashboard/[brand]/changes` | session (`actions.view`) | Change history: every Amazon Ads change, to log or mark not needed |
+| `/api/cron/change-history` | `CRON_SECRET` bearer | Pulls Amazon Ads change history every 2 hours |
 
 ---
 
@@ -191,6 +193,15 @@ Pasted and pushed notes are analyzed with the Claude API (`src/lib/meetings/anal
 - Names, campaigns, ASINs and SKUs are stripped, and dates become months.
 - Every call is in the audit log.
 - Rules and tests: `src/lib/case-study-rules.ts`, `tests/case-study-rules.test.mjs` (`npm test`).
+
+## Change history (mandatory logging)
+
+Run `supabase/migrations/0011_change_history.sql` once (after 0010). Every 2 hours `/api/cron/change-history` reads Amazon's change history (`POST /history`, read-only) for each enabled profile, keeps 30 days on the first run, and stores each change in `ad_changes`.
+
+- **What's covered:** Sponsored Products and Sponsored Brands changes to campaigns, ad groups, ads, keywords, product targets and negatives: bids, budgets, status (added / paused / enabled / archived), placement adjustments, bidding strategy, names, start and end dates. Amazon doesn't include Sponsored Display or who made the change. Amazon's own "out of budget" events are skipped.
+- **Change history tab** (Brand → Work → Change history): changes in plain English, grouped by day. Select one or more and press **Add to Action Log**: the app suggests the category, campaign, date and a description with numbers, and the person adds the reason. Or **Mark not needed** with a reason (automated rule or bid tool, fixing a mistake, test). Changes from before tracking started are shown but not counted.
+- **Mandatory:** every change must be logged or marked not needed by the end of the next working day. Open changes show on the brand overview (Attention required) and on the Action Log page. Deleting an Action Log entry puts its changes back to "not logged".
+- Rules and tests: `src/lib/changes/rules.ts`, `tests/change-history.test.mjs`. Sync: `src/lib/changes/sync.ts` (check its first live run on the Change history tab's "Last sync" card: Amazon's docs don't state the timestamp unit or the default response type, so the client accepts both).
 
 ## HR: attendance, leave and app time
 

@@ -197,6 +197,7 @@ export const BRAND_PAGES: Array<{ path: string; perm: Perm }> = [
   { path: "meetings", perm: "meetings.view" },
   { path: "tasks", perm: "tasks.view" },
   { path: "actions", perm: "actions.view" },
+  { path: "changes", perm: "actions.view" },
 ];
 
 /** Serializable summary for client components (sidebar). */

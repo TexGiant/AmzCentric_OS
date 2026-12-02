@@ -1,5 +1,7 @@
 import { Trash2 } from "lucide-react";
-import { Card, CardHeader, Kpi, PageHeader, Pill, cn } from "@/components/ui";
+import Link from "next/link";
+import { Alert, Card, CardHeader, Kpi, PageHeader, Pill, cn } from "@/components/ui";
+import { changeStore } from "@/lib/changes/store";
 import { ActionForm } from "@/components/forms";
 import { deleteAction } from "@/app/workspace-actions";
 import { data, ACTION_CATEGORIES } from "@/lib/data";
@@ -21,9 +23,16 @@ export default async function ActionLogPage({ params }: { params: BrandParams })
   const today = clock.today;
   const yesterday = clock.through; // measure only over days whose reports have arrived
 
-  const [actions, campaigns] = await Promise.all([
+  const [actions, campaigns, unlogged] = await Promise.all([
     ds.actions(slug, 100),
     ds.campaigns(slug, addDays(yesterday, -29), yesterday),
+    // Amazon changes from the last 14 days still waiting (0 before migration 0011).
+    changeStore()
+      .openCount(slug, addDays(today, -13))
+      .catch((e: unknown) => {
+        console.error(`action log: change history count for ${slug} failed`, e);
+        return 0;
+      }),
   ]);
 
   // Before = 14 days before the action; after = action day + 13 days (or up to yesterday).
@@ -41,6 +50,15 @@ export default async function ActionLogPage({ params }: { params: BrandParams })
         title="Every change, measured"
         subtitle={`${brand.name} · each action is compared with the ${WINDOW} days before it`}
       />
+      {unlogged > 0 && (
+        <Alert tone="bad" title={`${unlogged} Amazon change${unlogged === 1 ? "" : "s"} from the last 14 days aren't logged yet`}>
+          Logging every change is mandatory.{" "}
+          <Link href={`/dashboard/${slug}/changes`} className="font-semibold underline">
+            Open Change history
+          </Link>{" "}
+          to add them here in one click, or mark them not needed with a reason.
+        </Alert>
+      )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         <Kpi label="Actions · 30 days" value={String(last30.length)} />
         <Kpi label="Measured actions" value={String(scored)} />

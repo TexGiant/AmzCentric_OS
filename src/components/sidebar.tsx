@@ -19,6 +19,7 @@ import {
   ListChecks,
   ListTodo,
   FileSpreadsheet,
+  History,
   MessagesSquare,
   NotebookPen,
   LogOut,
@@ -106,6 +107,7 @@ export function Sidebar({
             { href: `/dashboard/${slug}/meetings`, label: "Meetings", icon: MessagesSquare, perm: "meetings.view" },
             { href: `/dashboard/${slug}/tasks`, label: "Tasks", icon: ListTodo, perm: "tasks.view" },
             { href: `/dashboard/${slug}/actions`, label: "Action Log", icon: ListChecks, perm: "actions.view" },
+            { href: `/dashboard/${slug}/changes`, label: "Change history", icon: History, perm: "actions.view" },
           ],
         },
       ]

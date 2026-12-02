@@ -12,6 +12,10 @@
     {
       "path": "/api/cron/stream-ingest",
       "schedule": "*/10 * * * *"
+    },
+    {
+      "path": "/api/cron/change-history",
+      "schedule": "20 */2 * * *"
     }
   ]
 }
