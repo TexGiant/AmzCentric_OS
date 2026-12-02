@@ -24,10 +24,17 @@ export default async function BrandOverview({ params }: { params: BrandParams })
   const from = addDays(to, -59);
   const month = monthStart(to);
 
+  // Hourly Stream data only feeds the "Today" card (and a late yesterday): if it fails or
+  // times out, show the rest of the overview instead of an error page.
+  const hourlyOrNull = (day: string) =>
+    ds.hourly(slug, day).catch((e: unknown) => {
+      console.error(`overview: hourly data for ${slug} on ${day} failed`, e);
+      return null;
+    });
   const [reported, hourlyToday, hourlyYesterday, campaignsNow, campaignsPrev, goal, actions] = await Promise.all([
     ds.brandDaily(slug, from, to),
-    ds.hourly(slug, today),
-    ds.hourly(slug, to),
+    hourlyOrNull(today),
+    hourlyOrNull(to),
     ds.campaigns(slug, addDays(to, -6), to),
     ds.campaigns(slug, addDays(to, -13), addDays(to, -7)),
     ds.goal(slug, month),
@@ -39,7 +46,7 @@ export default async function BrandOverview({ params }: { params: BrandParams })
   // totals as a preliminary figure (replaced by the report once it lands).
   const byDate = new Map(reported.map((d) => [d.date, d]));
   const yesterdayPending = !byDate.has(to);
-  if (yesterdayPending) {
+  if (yesterdayPending && hourlyYesterday) {
     byDate.set(to, { date: to, ...sum(hourlyYesterday.map((h) => ({ ...h, units: 0 }))), totalSales: null });
   }
   const daily = eachDay(from, to).map(
@@ -47,11 +54,12 @@ export default async function BrandOverview({ params }: { params: BrandParams })
   );
   const win = (days: number, offset = 0) => sum(daily.slice(daily.length - days - offset, daily.length - offset));
   const nowHour = hourInTz(status.timezone);
-  const live = sum(hourlyToday.map((h) => ({ ...h, units: 0 })));
-  const liveCompare = sum(hourlyYesterday.filter((h) => h.hour <= nowHour).map((h) => ({ ...h, units: 0 })));
+  const live = sum((hourlyToday ?? []).map((h) => ({ ...h, units: 0 })));
+  const liveCompare = sum((hourlyYesterday ?? []).filter((h) => h.hour <= nowHour).map((h) => ({ ...h, units: 0 })));
+  const liveMissing = !hourlyToday || !hourlyYesterday;
 
-  const cards: Array<{ label: string; now: Totals; prev: Totals; live?: boolean; preliminary?: boolean }> = [
-    { label: `Today · ${shortDate(today)}`, now: live, prev: liveCompare, live: true },
+  const cards: Array<{ label: string; now: Totals; prev: Totals; live?: boolean; preliminary?: boolean; missing?: string }> = [
+    { label: `Today · ${shortDate(today)}`, now: live, prev: liveCompare, live: true, missing: liveMissing ? "Live data didn't load. Refresh in a minute." : undefined },
     { label: `Yesterday · ${shortDate(to)}`, now: win(1), prev: win(1, 7), preliminary: yesterdayPending },
     { label: "7 days", now: win(7), prev: win(7, 7), preliminary: yesterdayPending },
     { label: "14 days", now: win(14), prev: win(14, 14), preliminary: yesterdayPending },
@@ -104,7 +112,7 @@ export default async function BrandOverview({ params }: { params: BrandParams })
             label={c.label}
             highlight={c.live}
             badge={
-              c.live ? (
+              c.live && !c.missing ? (
                 <Pill tone="good" dot>
                   Live
                 </Pill>
@@ -114,15 +122,17 @@ export default async function BrandOverview({ params }: { params: BrandParams })
                 </Pill>
               ) : undefined
             }
-            value={money(c.now.sales)}
-            unit="ad sales"
+            value={c.missing ? "—" : money(c.now.sales)}
+            unit={c.missing ? undefined : "ad sales"}
             sub={
-              <>
-                Spend {money(c.now.cost)} · {int(c.now.clicks)} clicks · ACOS {pct(acos(c.now))}
-                {!c.live && hasTotal && <> · TACOS {pct(tacos(c.now))}</>}
-              </>
+              c.missing ?? (
+                <>
+                  Spend {money(c.now.cost)} · {int(c.now.clicks)} clicks · ACOS {pct(acos(c.now))}
+                  {!c.live && hasTotal && <> · TACOS {pct(tacos(c.now))}</>}
+                </>
+              )
             }
-            delta={change(c.now.sales, c.prev.sales)}
+            delta={c.missing ? undefined : change(c.now.sales, c.prev.sales)}
           />
         ))}
       </div>
