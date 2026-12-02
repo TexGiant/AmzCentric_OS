@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, Clock, TrendingDown, TrendingUp } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, History, TrendingDown, TrendingUp } from "lucide-react";
 import { Card, CardHeader, IconChip, Kpi, PageHeader, Pill } from "@/components/ui";
 import { Legend, SalesSpendChart } from "@/components/charts";
 import { DataTable } from "@/components/data-table";
 import { AD_TOTALS } from "@/lib/table-totals";
+import { changeStore } from "@/lib/changes/store";
 import { data } from "@/lib/data";
 import { addDays, daysInMonth, eachDay, hourInTz, monthStart, shortDate, todayInTz } from "@/lib/dates";
 import { int, money, pct } from "@/lib/format";
@@ -31,7 +32,16 @@ export default async function BrandOverview({ params }: { params: BrandParams })
       console.error(`overview: hourly data for ${slug} on ${day} failed`, e);
       return null;
     });
-  const [reported, hourlyToday, hourlyYesterday, campaignsNow, campaignsPrev, goal, actions] = await Promise.all([
+  // Amazon changes from the last 14 days not yet in the Action Log (0 before migration 0011).
+  const unloggedChanges = can(brand.access, "actions.view", slug)
+    ? changeStore()
+        .openCount(slug, addDays(today, -13))
+        .catch((e: unknown) => {
+          console.error(`overview: change history count for ${slug} failed`, e);
+          return 0;
+        })
+    : Promise.resolve(0);
+  const [reported, hourlyToday, hourlyYesterday, campaignsNow, campaignsPrev, goal, actions, unlogged] = await Promise.all([
     ds.brandDaily(slug, from, to),
     hourlyOrNull(today),
     hourlyOrNull(to),
@@ -39,6 +49,7 @@ export default async function BrandOverview({ params }: { params: BrandParams })
     ds.campaigns(slug, addDays(to, -13), addDays(to, -7)),
     ds.goal(slug, month),
     ds.actions(slug, 50),
+    unloggedChanges,
   ]);
 
   // One entry per calendar day, so "Yesterday" is always yesterday's date even when a
@@ -172,9 +183,24 @@ export default async function BrandOverview({ params }: { params: BrandParams })
         </Card>
 
         <Card>
-          <CardHeader title={`Attention required (${insights.filter((i) => i.tone !== "good").length})`} />
+          <CardHeader title={`Attention required (${insights.filter((i) => i.tone !== "good").length + (unlogged ? 1 : 0)})`} />
           <ul className="divide-y divide-line">
-            {insights.length === 0 && (
+            {unlogged > 0 && (
+              <li>
+                <Link href={`/dashboard/${slug}/changes`} className="flex items-center gap-3.5 px-6 py-4 hover:bg-canvas">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-bad-soft text-bad">
+                    <History className="size-[18px]" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-ink">
+                      {unlogged} Amazon change{unlogged === 1 ? "" : "s"} not logged
+                    </div>
+                    <div className="truncate text-xs text-muted">Mandatory: add them to the Action Log or mark them not needed →</div>
+                  </div>
+                </Link>
+              </li>
+            )}
+            {insights.length === 0 && !unlogged && (
               <li className="flex items-center gap-3 px-6 py-5 text-sm text-muted">
                 <CheckCircle2 className="size-5 text-good" strokeWidth={1.5} /> Nothing unusual this week.
               </li>
