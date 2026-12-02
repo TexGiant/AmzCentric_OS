@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowRight, Tags } from "lucide-react";
-import { Card, CardHeader, Delta, Empty, Eyebrow, Figure, NavyPanel, NavyStat, PageHeader, RangeTabs, buttonClass } from "@/components/ui";
+import { Card, CardHeader, Delta, Empty, Eyebrow, Figure, NavyPanel, NavyStat, PageHeader, RangeTabs, buttonClass, cn } from "@/components/ui";
 import { DataTable } from "@/components/data-table";
 import { AD_TOTALS } from "@/lib/table-totals";
 import { requireAccess } from "@/lib/access";
@@ -90,10 +90,10 @@ export default async function AllBrandsPage({ searchParams }: { searchParams: Se
                 </div>
                 <ArrowRight className="size-4 text-faint transition-transform group-hover:translate-x-0.5 group-hover:text-brand-ink" strokeWidth={1.5} />
               </div>
-              <div className="mt-5 grid grid-cols-3 gap-3 border-t border-line pt-4">
-                <Mini label="Ad sales" value={money(now.sales)} delta={change(now.sales, prev.sales)} />
-                <Mini label="Spend" value={money(now.cost)} delta={change(now.cost, prev.cost)} invert />
-                <Mini label="ACOS" value={pct(acos(now))} delta={change(acos(now), acos(prev))} invert />
+              <div className="mt-5 flex flex-wrap justify-between gap-x-4 gap-y-3 border-t border-line pt-4">
+                <Mini label="Ad sales" value={money(now.sales)} delta={change(now.sales, prev.sales)} long={long(now)} />
+                <Mini label="Spend" value={money(now.cost)} delta={change(now.cost, prev.cost)} invert long={long(now)} />
+                <Mini label="ACOS" value={pct(acos(now))} delta={change(acos(now), acos(prev))} invert long={long(now)} />
               </div>
             </Card>
           </Link>
@@ -130,11 +130,14 @@ export default async function AllBrandsPage({ searchParams }: { searchParams: Se
   );
 }
 
-function Mini({ label, value, delta, invert }: { label: string; value: string; delta: number | null; invert?: boolean }) {
+/** Six-figure amounts ($100,000.00+) get a smaller size so a card's three figures stay on one line. */
+const long = (t: { sales: number; cost: number }) => Math.max(t.sales, t.cost) >= 100_000;
+
+function Mini({ label, value, delta, invert, long }: { label: string; value: string; delta: number | null; invert?: boolean; long?: boolean }) {
   return (
-    <div>
+    <div className="whitespace-nowrap">
       <div className="text-xs font-semibold text-muted">{label}</div>
-      <div className="mt-1 font-display text-[18px] font-bold text-ink tabular">
+      <div className={cn("mt-1 font-display font-bold text-ink tabular", long ? "text-[14px]" : "text-[16px]")}>
         <Figure value={value} />
       </div>
       <Delta value={delta} invert={invert} />
