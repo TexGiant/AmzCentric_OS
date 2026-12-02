@@ -48,3 +48,16 @@ node docs/intro-video/render-video.js /tmp/hr render /tmp/hr/hr-silent.mp4 30
 ```
 
 Music: "Safe Momentum" (Imprismed), Epidemic Sound, edited to 96.4 s; mixed in with the same ffmpeg command as the intro video.
+
+## Change history video SOP
+
+`AmzCentric-OS-Change-History.mp4` (~69 s, marked mandatory): open Change history, add changes to the Action Log, mark automated ones not needed, and the red nudges. Run the app in demo mode on :3100, then:
+
+```bash
+mkdir -p /tmp/changes/shots && cp -r <fonts dir> /tmp/changes/fonts && cp public/brand/amzcentric-logo.png /tmp/changes/logo.png
+node docs/intro-video/capture-changes.js /tmp/changes/shots
+node docs/intro-video/build-changes.js /tmp/changes
+node docs/intro-video/render-video.js /tmp/changes render /tmp/changes/changes-silent.mp4 30
+```
+
+Music: "Safe Momentum" (Imprismed), Epidemic Sound, edited to 68.8 s.
