@@ -68,6 +68,10 @@ Marketing Stream ──SNS──► SQS ──(every 10 min)──► stream_tra
 | `/api/hr/punches` | `ATTENDANCE_TOKEN` bearer | Fingerprint machine bridge |
 | `/dashboard/[brand]/changes` | session (`actions.view`) | Change history: every Amazon Ads change, to log or mark not needed |
 | `/api/cron/change-history` | `CRON_SECRET` bearer | Pulls Amazon Ads change history every 2 hours |
+| `/dashboard/[brand]/inventory` | session (`catalog_inventory`) | Stock & Prime health: FBA stock by region, fast delivery, zip checks |
+| `/settings/seller-central` | session, Admin | Connect Seller Central, link brands, FC regions, sync status |
+| `/api/spapi/authorize` → Amazon → `/api/spapi/login` → `/api/spapi/callback` | session, Admin | Seller Central (SP-API) authorization |
+| `/api/cron/seller-central` · `seller-central-poll` | `CRON_SECRET` bearer | Request SP-API reports daily; collect them every 30 min |
 
 ---
 
@@ -163,7 +167,7 @@ On its first run, existing admins stay Admin. Everyone else gets Brand manager +
 
 - A person can hold several roles; they get the combined permissions on their assigned brands.
 - **Brand managers' teams:** set "Reports to" on a person in Settings → Team. A brand manager sees every task on their brands and can assign tasks to themselves and their direct reports. A task can only go to someone who can see that brand.
-- Defined but granted to nobody yet: `catalog_inventory` (SP-API inventory), `campaign_edit`. A `junior` level is stored per role for a future approval flow (`requiresApproval()` in `src/lib/rbac.ts`), not enforced yet.
+- Stock & Prime health (`catalog_inventory`): every role on their brands. Defined but granted to nobody yet: `campaign_edit`. A `junior` level is stored per role for a future approval flow (`requiresApproval()` in `src/lib/rbac.ts`), not enforced yet.
 
 **Enforced in three layers:**
 1. **Menu:** the sidebar and brand picker show only permitted pages and brands.
@@ -193,6 +197,25 @@ Pasted and pushed notes are analyzed with the Claude API (`src/lib/meetings/anal
 - Names, campaigns, ASINs and SKUs are stripped, and dates become months.
 - Every call is in the audit log.
 - Rules and tests: `src/lib/case-study-rules.ts`, `tests/case-study-rules.test.mjs` (`npm test`).
+
+## Stock & Prime health (Seller Central)
+
+Setup: `docs/seller-central-setup.md` (SP-API app registration, Vercel env vars, migration `0012_seller_central.sql`, connecting each client). The app only requests reports; it changes nothing in Seller Central.
+
+- **Data:** per linked brand, daily:
+  - inventory ledger by fulfillment center (`GET_LEDGER_SUMMARY_VIEW_DATA`, `aggregateByLocation=FC`, `DAILY`)
+  - reserved inventory
+  - Amazon-fulfilled shipments (kept as date × SKU × ship-to state × FC only; no customer details)
+  - Brand Analytics Search Catalog Performance by week (impressions, clicks, purchases split by same-day / 1-day / 2-day shipping)
+- **Page** (Brand → Products & market → Stock & Prime):
+  - alerts, ranked with ASIN ad spend: fast-delivery share dropped, no local stock where ≥10% of orders go, out of stock, stuck in transfer or processing
+  - sellable units per US region vs where orders ship
+  - fast-delivery share per ASIN over 8 weeks
+  - stuck stock
+  - zip-code spot checks, logged by the team (Amazon has no API for the delivery promise by zip)
+- Urgent problems also show on the brand overview's Attention required.
+- **Regions:** Pacific, Mountain, Central, Midwest, Southeast, Northeast (state lists in `src/lib/stock/rules.ts`). A FC's region comes from its airport-code prefix; admins correct unknown FCs in Settings → Seller Central.
+- Rules and tests: `src/lib/stock/rules.ts`, `tests/regional-stock.test.mjs`. Client and sync: `src/lib/spapi/`.
 
 ## Change history (mandatory logging)
 

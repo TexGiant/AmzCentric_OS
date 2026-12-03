@@ -16,6 +16,14 @@
     {
       "path": "/api/cron/change-history",
       "schedule": "20 */2 * * *"
+    },
+    {
+      "path": "/api/cron/seller-central",
+      "schedule": "40 13 * * *"
+    },
+    {
+      "path": "/api/cron/seller-central-poll",
+      "schedule": "5,35 * * * *"
     }
   ]
 }

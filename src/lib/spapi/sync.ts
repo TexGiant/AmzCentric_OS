@@ -1,0 +1,212 @@
+import "server-only";
+import { addDays, todayUtc } from "@/lib/dates";
+import { createReport, getReport, getReportDocument, SpApiError, type SpAccount } from "@/lib/spapi/client";
+import { lastFullWeek, parseLedger, parseReserved, parseSearchCatalog, parseShipments } from "@/lib/stock/rules";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+/*
+ * Seller Central report pipeline for Regional stock & Prime health.
+ *   requestSellerReports(): once a day, queues the reports each linked brand needs.
+ *   pollSellerReports(): every 30 minutes, downloads finished reports and stores them.
+ * Report types and options follow Amazon's SP-API report reference.
+ */
+
+export const REPORT = {
+  ledger: "GET_LEDGER_SUMMARY_VIEW_DATA",
+  reserved: "GET_RESERVED_INVENTORY_DATA",
+  shipments: "GET_AMAZON_FULFILLED_SHIPMENTS_DATA_GENERAL",
+  searchCatalog: "GET_BRAND_ANALYTICS_SEARCH_CATALOG_PERFORMANCE_REPORT",
+} as const;
+
+type Link = { brand_slug: string; marketplace_id: string; account: SpAccount };
+type Job = { id: string; brand_slug: string; report_type: string; data_start: string | null; data_end: string | null; report_id: string | null; status: string };
+
+const day = (ymd: string, end = false) => `${ymd}T${end ? "23:59:59" : "00:00:00"}Z`;
+
+async function links(brands?: string[]): Promise<Link[]> {
+  let q = createAdminClient().from("brand_sp_links").select("brand_slug, marketplace_id, account:sp_accounts(id, region, refresh_token)");
+  if (brands?.length) q = q.in("brand_slug", brands);
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((r) => ({
+    brand_slug: r.brand_slug as string,
+    marketplace_id: r.marketplace_id as string,
+    account: (Array.isArray(r.account) ? r.account[0] : r.account) as SpAccount,
+  }));
+}
+
+export type RequestResult = { requested: number; skipped: number; errors: string[] };
+
+/**
+ * Queue today's reports for every linked brand (or the given ones). Skips anything already
+ * requested or stored for the same window. `backfill` also asks for the last few days / weeks.
+ */
+export async function requestSellerReports(opts: { brands?: string[]; backfill?: boolean; today?: string } = {}): Promise<RequestResult> {
+  const db = createAdminClient();
+  const today = opts.today ?? todayUtc();
+  const yesterday = addDays(today, -1);
+  const result: RequestResult = { requested: 0, skipped: 0, errors: [] };
+
+  for (const l of await links(opts.brands)) {
+    const want: Array<{ type: string; start: string | null; end: string | null; options?: Record<string, string>; times?: [string, string] }> = [];
+    const ledgerDays = opts.backfill ? [3, 2, 1].map((n) => addDays(today, -n)) : [yesterday];
+    for (const d of ledgerDays) want.push({ type: REPORT.ledger, start: d, end: d, options: { aggregateByLocation: "FC", aggregatedByTimePeriod: "DAILY" }, times: [day(d), day(d, true)] });
+    want.push({ type: REPORT.reserved, start: today, end: today });
+    // Max one month per shipments report, and Amazon allows 12 requests per 8 hours: one 28-day window a day.
+    want.push({ type: REPORT.shipments, start: addDays(today, -28), end: yesterday, times: [day(addDays(today, -28)), day(yesterday, true)] });
+    const weeks = opts.backfill ? 6 : 1;
+    let w = lastFullWeek(today);
+    for (let i = 0; i < weeks; i++) {
+      want.push({ type: REPORT.searchCatalog, start: w.start, end: w.end, options: { reportPeriod: "WEEK" }, times: [w.start, w.end] });
+      w = { start: addDays(w.start, -7), end: addDays(w.end, -7) };
+    }
+
+    for (const r of want) {
+      const { data: existing } = await db
+        .from("sp_report_jobs")
+        .select("id")
+        .eq("brand_slug", l.brand_slug)
+        .eq("report_type", r.type)
+        .eq("data_start", r.start)
+        .in("status", ["requested", "processing", "done", "empty"])
+        .limit(1);
+      if (existing?.length) {
+        result.skipped++;
+        continue;
+      }
+      try {
+        const reportId = await createReport(l.account, {
+          reportType: r.type,
+          marketplaceIds: [l.marketplace_id],
+          ...(r.times ? { dataStartTime: r.times[0], dataEndTime: r.times[1] } : {}),
+          ...(r.options ? { reportOptions: r.options } : {}),
+        });
+        await db.from("sp_report_jobs").insert({ brand_slug: l.brand_slug, report_type: r.type, data_start: r.start, data_end: r.end, report_id: reportId, status: "requested" });
+        result.requested++;
+      } catch (e) {
+        const msg = e instanceof SpApiError ? `${e.message}: ${e.body.slice(0, 300)}` : e instanceof Error ? e.message : String(e);
+        console.error("seller report request failed", l.brand_slug, r.type, e);
+        result.errors.push(`${l.brand_slug} ${r.type}: ${msg}`);
+        await db.from("sp_report_jobs").insert({ brand_slug: l.brand_slug, report_type: r.type, data_start: r.start, data_end: r.end, status: "failed", error: msg.slice(0, 500) });
+      }
+    }
+  }
+  return result;
+}
+
+export type PollResult = { checked: number; stored: number; failed: number; waiting: number; errors: string[] };
+
+/** Download finished reports and store them. Stops before `deadline` (ms since epoch). */
+export async function pollSellerReports(opts: { deadline?: number; brands?: string[] } = {}): Promise<PollResult> {
+  const db = createAdminClient();
+  let q = db.from("sp_report_jobs").select("*").in("status", ["requested", "processing"]).not("report_id", "is", null).order("created_at").limit(60);
+  if (opts.brands?.length) q = q.in("brand_slug", opts.brands);
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  const jobs = (data ?? []) as Job[];
+  const accounts = new Map((await links([...new Set(jobs.map((j) => j.brand_slug))])).map((l) => [l.brand_slug, l.account]));
+  const result: PollResult = { checked: 0, stored: 0, failed: 0, waiting: 0, errors: [] };
+
+  for (const job of jobs) {
+    if (opts.deadline && Date.now() > opts.deadline) break;
+    const account = accounts.get(job.brand_slug);
+    if (!account) continue;
+    result.checked++;
+    try {
+      const rep = await getReport(account, job.report_id!);
+      if (rep.processingStatus === "IN_QUEUE" || rep.processingStatus === "IN_PROGRESS") {
+        result.waiting++;
+        if (job.status !== "processing") await db.from("sp_report_jobs").update({ status: "processing" }).eq("id", job.id);
+        continue;
+      }
+      if (rep.processingStatus !== "DONE" || !rep.reportDocumentId) {
+        // FATAL also means "no data for that period yet" for Brand Analytics; tomorrow's run asks again.
+        await db.from("sp_report_jobs").update({ status: "failed", error: `Amazon: ${rep.processingStatus}`, processed_at: new Date().toISOString() }).eq("id", job.id);
+        result.failed++;
+        continue;
+      }
+      const text = await getReportDocument(account, rep.reportDocumentId);
+      const saved = await storeReport(job, text);
+      await db
+        .from("sp_report_jobs")
+        .update({ status: saved ? "done" : "empty", document_id: rep.reportDocumentId, rows_saved: saved, error: null, processed_at: new Date().toISOString() })
+        .eq("id", job.id);
+      result.stored += saved;
+    } catch (e) {
+      const msg = e instanceof SpApiError ? `${e.message}: ${e.body.slice(0, 300)}` : e instanceof Error ? e.message : String(e);
+      console.error("seller report poll failed", job.id, e);
+      result.errors.push(`${job.brand_slug} ${job.report_type}: ${msg}`);
+      await db.from("sp_report_jobs").update({ status: "failed", error: msg.slice(0, 500), processed_at: new Date().toISOString() }).eq("id", job.id);
+      result.failed++;
+    }
+  }
+  return result;
+}
+
+function check(res: { error: { message: string } | null }) {
+  if (res.error) throw new Error(res.error.message);
+}
+
+async function insertChunks(table: string, rows: Record<string, unknown>[], onConflict?: string) {
+  const db = createAdminClient();
+  for (let i = 0; i < rows.length; i += 1000) {
+    const chunk = rows.slice(i, i + 1000);
+    check(onConflict ? await db.from(table).upsert(chunk, { onConflict }) : await db.from(table).insert(chunk));
+  }
+}
+
+/** Parse a downloaded report and replace the stored rows for its window. Returns rows saved. */
+async function storeReport(job: Job, text: string): Promise<number> {
+  const db = createAdminClient();
+  const brand = job.brand_slug;
+  switch (job.report_type) {
+    case REPORT.ledger: {
+      const rows = parseLedger(text);
+      const dates = [...new Set(rows.map((r) => r.date))];
+      for (const d of dates) check(await db.from("fba_fc_stock").delete().eq("brand_slug", brand).eq("stock_date", d));
+      // Several lines can share a key (e.g. per Store); add them up.
+      const agg = new Map<string, Record<string, unknown> & { ending: number; in_transit: number; receipts: number; shipments: number }>();
+      for (const r of rows) {
+        const k = `${r.date}|${r.msku}|${r.fc}|${r.disposition}`;
+        const cur = agg.get(k) ?? { brand_slug: brand, stock_date: r.date, msku: r.msku, asin: r.asin || null, fnsku: r.fnsku || null, fc: r.fc, disposition: r.disposition || "UNKNOWN", ending: 0, in_transit: 0, receipts: 0, shipments: 0 };
+        cur.ending += r.ending;
+        cur.in_transit += r.inTransit;
+        cur.receipts += r.receipts;
+        cur.shipments += r.shipments;
+        agg.set(k, cur);
+      }
+      await insertChunks("fba_fc_stock", [...agg.values()]);
+      return agg.size;
+    }
+    case REPORT.reserved: {
+      const rows = parseReserved(text);
+      const snapshot = job.data_start ?? todayUtc();
+      check(await db.from("fba_reserved").delete().eq("brand_slug", brand).eq("snapshot_date", snapshot));
+      await insertChunks(
+        "fba_reserved",
+        rows.map((r) => ({ brand_slug: brand, snapshot_date: snapshot, msku: r.msku, asin: r.asin || null, reserved: r.reserved, customer_orders: r.customerOrders, fc_processing: r.fcProcessing, fc_transfers: r.fcTransfers, staging: r.staging })),
+      );
+      return rows.length;
+    }
+    case REPORT.shipments: {
+      const { rows } = parseShipments(text);
+      if (job.data_start && job.data_end) check(await db.from("fba_shipments_state").delete().eq("brand_slug", brand).gte("ship_date", job.data_start).lte("ship_date", job.data_end));
+      await insertChunks(
+        "fba_shipments_state",
+        rows.map((r) => ({ brand_slug: brand, ship_date: r.date, msku: r.msku, ship_state: r.state, fc: r.fc, units: r.units })),
+      );
+      return rows.length;
+    }
+    case REPORT.searchCatalog: {
+      const weeks = parseSearchCatalog(JSON.parse(text || "{}"));
+      await insertChunks(
+        "search_catalog_weekly",
+        weeks.map((w) => ({ brand_slug: brand, week_start: w.weekStart, asin: w.asin, impressions: w.impressions, clicks: w.clicks, purchases: w.purchases, sales: w.sales })),
+        "brand_slug,week_start,asin",
+      );
+      return weeks.length;
+    }
+    default:
+      return 0;
+  }
+}

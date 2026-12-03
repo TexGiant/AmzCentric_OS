@@ -44,13 +44,13 @@ export const PERMS = [
   "connector_admin", // see / disconnect everyone's Claude connections
   "leads", // future Leads / Audits / Sales / Marketing areas
   // Defined now, granted to nobody yet.
-  "catalog_inventory", // SP-API inventory
+  "catalog_inventory", // Stock & Prime health (Seller Central): FBA stock by region, fast delivery, zip checks
   "campaign_edit", // changing campaigns from the app (later: PPC + Brand managers, with approval)
 ] as const;
 export type Perm = (typeof PERMS)[number];
 
 /** Never granted until the feature ships. */
-const UNGRANTED: Perm[] = ["catalog_inventory", "campaign_edit"];
+const UNGRANTED: Perm[] = ["campaign_edit"];
 
 export const ROLE_PERMS: Record<Role, Perm[]> = {
   admin: PERMS.filter((p) => !UNGRANTED.includes(p)),
@@ -71,6 +71,7 @@ export const ROLE_PERMS: Record<Role, Perm[]> = {
     "search_terms",
     "hourly",
     "products",
+    "catalog_inventory",
     "hr.self",
   ],
   ppc_manager: [
@@ -79,6 +80,7 @@ export const ROLE_PERMS: Record<Role, Perm[]> = {
     "search_terms",
     "hourly",
     "products",
+    "catalog_inventory",
     "reports",
     "actions.view",
     "actions.log",
@@ -87,7 +89,7 @@ export const ROLE_PERMS: Record<Role, Perm[]> = {
     "meetings.view",
     "hr.self",
   ],
-  catalog_manager: ["overview", "products", "reports", "actions.view", "actions.log", "tasks.view", "meetings.view", "hr.self"],
+  catalog_manager: ["overview", "products", "catalog_inventory", "reports", "actions.view", "actions.log", "tasks.view", "meetings.view", "hr.self"],
 };
 
 /** Action Log categories a catalog manager may log (coupons are logged under "pricing"). */
