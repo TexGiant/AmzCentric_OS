@@ -28,6 +28,7 @@ import {
   Package,
   PlugZap,
   Search,
+  Store,
   Tags,
   Target,
   ScrollText,
@@ -98,7 +99,7 @@ export function Sidebar({
           label: "Products & market",
           items: [
             { href: `/dashboard/${slug}/products`, label: "Products", icon: Package, perm: "products" },
-            { href: `/dashboard/${slug}/inventory`, label: "Inventory", icon: Boxes, soon: "SP-API", perm: "catalog_inventory" },
+            { href: `/dashboard/${slug}/inventory`, label: "Stock & Prime", icon: Boxes, perm: "catalog_inventory" },
           ],
         },
         {
@@ -120,6 +121,7 @@ export function Sidebar({
     { href: "/settings/team", label: "Team", icon: Users, perm: "settings" as Perm },
     { href: "/settings/brands", label: "Brands", icon: Tags, perm: "settings" as Perm },
     { href: "/settings/connections", label: "Connections", icon: PlugZap, perm: "settings" as Perm },
+    { href: "/settings/seller-central", label: "Seller Central", icon: Store, perm: "settings" as Perm },
     { href: "/settings/sync", label: "Data Sync", icon: Database, perm: "settings" as Perm },
     { href: "/settings/meetings", label: "Meeting capture", icon: NotebookPen, perm: "settings" as Perm },
     { href: "/settings/hr", label: "HR", icon: CalendarCog, perm: "hr.manage" as Perm },

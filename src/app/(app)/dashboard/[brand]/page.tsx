@@ -1,10 +1,12 @@
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, Clock, History, TrendingDown, TrendingUp } from "lucide-react";
+import { AlertTriangle, Boxes, CheckCircle2, Clock, History, TrendingDown, TrendingUp } from "lucide-react";
 import { Card, CardHeader, IconChip, Kpi, PageHeader, Pill } from "@/components/ui";
 import { Legend, SalesSpendChart } from "@/components/charts";
 import { DataTable } from "@/components/data-table";
 import { AD_TOTALS } from "@/lib/table-totals";
 import { changeStore } from "@/lib/changes/store";
+import { fastTrends, regionalView, stockAlerts } from "@/lib/stock/rules";
+import { stockData } from "@/lib/stock/store";
 import { data } from "@/lib/data";
 import { addDays, daysInMonth, eachDay, hourInTz, monthStart, shortDate, todayInTz } from "@/lib/dates";
 import { int, money, pct } from "@/lib/format";
@@ -41,7 +43,16 @@ export default async function BrandOverview({ params }: { params: BrandParams })
           return 0;
         })
     : Promise.resolve(0);
-  const [reported, hourlyToday, hourlyYesterday, campaignsNow, campaignsPrev, goal, actions, unlogged] = await Promise.all([
+  // Urgent stock / fast-delivery problems from Seller Central (none when not linked or before migration 0012).
+  const stockAlertCount = can(brand.access, "catalog_inventory", slug)
+    ? stockData(slug)
+        .then((s) => (s.linked ? stockAlerts(regionalView(s.stock, s.shipments, s.overrides), fastTrends(s.weeks), s.reserved).filter((a) => a.severity === "bad") : []))
+        .catch((e: unknown) => {
+          console.error(`overview: stock alerts for ${slug} failed`, e);
+          return [];
+        })
+    : Promise.resolve([]);
+  const [reported, hourlyToday, hourlyYesterday, campaignsNow, campaignsPrev, goal, actions, unlogged, stockBad] = await Promise.all([
     ds.brandDaily(slug, from, to),
     hourlyOrNull(today),
     hourlyOrNull(to),
@@ -50,6 +61,7 @@ export default async function BrandOverview({ params }: { params: BrandParams })
     ds.goal(slug, month),
     ds.actions(slug, 50),
     unloggedChanges,
+    stockAlertCount,
   ]);
 
   // One entry per calendar day, so "Yesterday" is always yesterday's date even when a
@@ -183,7 +195,7 @@ export default async function BrandOverview({ params }: { params: BrandParams })
         </Card>
 
         <Card>
-          <CardHeader title={`Attention required (${insights.filter((i) => i.tone !== "good").length + (unlogged ? 1 : 0)})`} />
+          <CardHeader title={`Attention required (${insights.filter((i) => i.tone !== "good").length + (unlogged ? 1 : 0) + (stockBad.length ? 1 : 0)})`} />
           <ul className="divide-y divide-line">
             {unlogged > 0 && (
               <li>
@@ -200,7 +212,22 @@ export default async function BrandOverview({ params }: { params: BrandParams })
                 </Link>
               </li>
             )}
-            {insights.length === 0 && !unlogged && (
+            {stockBad.length > 0 && (
+              <li>
+                <Link href={`/dashboard/${slug}/inventory`} className="flex items-center gap-3.5 px-6 py-4 hover:bg-canvas">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-bad-soft text-bad">
+                    <Boxes className="size-[18px]" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-ink">
+                      {stockBad.length} stock / fast-delivery problem{stockBad.length === 1 ? "" : "s"}
+                    </div>
+                    <div className="truncate text-xs text-muted">{stockBad[0].title} →</div>
+                  </div>
+                </Link>
+              </li>
+            )}
+            {insights.length === 0 && !unlogged && !stockBad.length && (
               <li className="flex items-center gap-3 px-6 py-5 text-sm text-muted">
                 <CheckCircle2 className="size-5 text-good" strokeWidth={1.5} /> Nothing unusual this week.
               </li>

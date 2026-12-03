@@ -66,19 +66,21 @@ export function makeSupabaseSource(getDb: GetDb): DataSource {
 
   async brandStatus(brand) {
     const db = await getDb();
-    const [{ count }, through, campaigns, stream] = await Promise.all([
+    const [{ count }, through, campaigns, stream, spLink] = await Promise.all([
       db.from("amazon_profiles").select("profile_id", { count: "exact", head: true }).eq("brand_slug", brand).eq("enabled", true),
       db.rpc("brand_data_through", { p_brand: brand }),
       db.from("amazon_profiles").select("profile_id, timezone").eq("brand_slug", brand).eq("enabled", true),
       // Raw Stream tables are admin-only under RLS; this function checks the brand itself.
       db.rpc("brand_stream_last_hour", { p_brand: brand }),
+      // Seller Central link (table from migration 0012; before that the error just reads as "not connected").
+      db.from("brand_sp_links").select("brand_slug").eq("brand_slug", brand).maybeSingle(),
     ]);
     const streamLastHour = (stream.data as string | null) ?? null;
     return {
       profiles: count ?? 0,
       dataThrough: (through.data as string | null) ?? null,
       streamLastHour,
-      spApiConnected: false,
+      spApiConnected: !!spLink.data,
       timezone: (campaigns.data?.[0]?.timezone as string) ?? "America/Los_Angeles",
     };
   },
