@@ -24,6 +24,10 @@
     {
       "path": "/api/cron/seller-central-poll",
       "schedule": "5,35 * * * *"
+    },
+    {
+      "path": "/api/cron/task-emails",
+      "schedule": "*/15 * * * *"
     }
   ]
 }

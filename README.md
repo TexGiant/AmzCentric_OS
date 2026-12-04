@@ -11,7 +11,7 @@ Internal Amazon advertising analytics for AmzCentric. One login for the team, on
 - **Action Log**: record bids, budgets, negatives and listing changes. Each one is measured over 14 days before vs. after
 - **Goals**: monthly sales / spend / ACOS targets, pacing and month-end projection
 - **Meetings**: paste weekly client-call notes (or save them from Claude, or have a recorder push them). Claude writes a summary, insights tied to the brand's numbers, next week's agenda and tasks, and closes open tasks the call says are done
-- **Tasks**: per-brand task list with owners, due dates and priorities, plus **My Tasks** across every brand
+- **Tasks**: per-brand task list with owners, due dates and priorities, plus **My Tasks** across every brand. Assign work to your team (they get an email), discuss each task in its own comment thread with @mentions, and follow everything from the notification bell
 - **Settings** (admins): Amazon OAuth connections (NA/EU/FE), brands, data sync (backfill and job queue), team roles and brand assignments, audit log
 - **Role-based access**: Admin, Brand manager, PPC manager and Catalog manager roles; everyone except admins sees only the brands assigned to them (see *Roles & access*)
 
@@ -142,7 +142,7 @@ Teammates can connect Claude (claude.ai, desktop, mobile, Claude Code) to AmzCen
 - Sign-in: built-in OAuth 2.1 server, dynamic client registration, authorization code + PKCE (S256), refresh-token rotation with reuse detection. Each person approves with their own AmzCentric OS login; the same domain/team rules apply. Tokens are stored hashed (`supabase/migrations/0003_claude_connector_oauth.sql`).
 - Allowed redirect URIs: `https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback`, `http://localhost:*` (Claude Code / MCP Inspector), plus any in `OAUTH_EXTRA_REDIRECT_URIS`.
 - Access: every tool applies the signed-in teammate's roles and brands. Tools their roles don't grant aren't registered for them, `list_brands` returns only their brands, and other brands look like they don't exist. `my_access` tells Claude what the person can see. Every call is in the audit log.
-- Tools (`src/lib/mcp/server.ts`, `meeting-tools.ts`): `my_access`, `list_brands`, `get_brand_overview`, `get_what_changed`, `get_campaigns`, `get_search_terms`, `get_products`, `get_hourly`, `get_action_log`, `get_goals`, `get_report`, `list_meetings`, `get_meeting`, `list_tasks` (read-only); `log_action`, `save_meeting_notes`, `create_task`, `update_task` (write to the app as the signed-in user). Nothing can change Amazon.
+- Tools (`src/lib/mcp/server.ts`, `meeting-tools.ts`): `my_access`, `list_brands`, `get_brand_overview`, `get_what_changed`, `get_campaigns`, `get_search_terms`, `get_products`, `get_hourly`, `get_action_log`, `get_goals`, `get_report`, `list_meetings`, `get_meeting`, `list_tasks`, `list_assignees`, `get_task` (read-only); `log_action`, `save_meeting_notes`, `create_task`, `update_task`, `comment_on_task` (write to the app as the signed-in user; assignments and comments notify teammates). Nothing can change Amazon.
 
 ## Roles & access
 
@@ -189,6 +189,15 @@ Run `supabase/migrations/0005_meetings_tasks.sql` once. Notes reach a brand's **
 3. **From a recorder**: Zapier (or Make / n8n) POSTs to `/api/meetings/ingest` with `Authorization: Bearer $MEETINGS_INGEST_TOKEN` and JSON `{ title, notes | summary | transcript, date?, brand?, external_id? }`. The brand is matched from `brand` or the meeting title; `external_id` stops duplicates. Steps: **Settings → Meeting capture**.
 
 Pasted and pushed notes are analyzed with the Claude API (`src/lib/meetings/analyze.ts`, structured output) when `ANTHROPIC_API_KEY` is set: Claude gets the notes, the brand's last 7 vs. prior 7 days, top campaigns, goal pacing, recent Action Log entries, the team's emails and the brand's open tasks. It returns a summary, insights (win / risk / opportunity / decision / client request), tasks with owners and due dates, open tasks the call says are done, and next week's agenda. The analysis runs after the response (`after()`), and the meeting page refreshes itself until it's done. Without the key, notes are still saved and tasks can be added by hand or from Claude.
+
+### Assigning, comments and notifications
+
+Run `supabase/migrations/0013_task_collaboration.sql` once.
+
+- **Assign:** *New task* on My Tasks (any of your brands) or a brand's Tasks tab. Admins can assign anyone on the brand; brand managers themselves and their direct reports (Settings → Team → Reports to); everyone else themselves. **Assigned by me** on My Tasks tracks what you've handed out.
+- **Each task has a page** (`/tasks/[id]`, the title links there): details, status buttons, edit / reassign, and a conversation thread mixing comments with activity (created, assigned, status, due date, priority). Type `@` to mention a teammate who can open the task.
+- **Notifications** (`src/lib/tasks/notify-rules.ts` decides who hears what; `notify.ts` sends): in the bell (sidebar, polled every 30 seconds) and by email through Resend when `RESEND_API_KEY` and `EMAIL_FROM` are set. Changes from the app, meeting analysis and the Claude connector all notify. Failed emails are retried every 15 minutes for 2 hours, and a morning digest goes out on work days an hour before the office opens (office hours and timezone from Settings → HR). Setup: [`docs/email-setup.md`](docs/email-setup.md).
+- **From Claude:** *"Assign Ali a task on Harbor & Pine to cut broad bids 15% by Friday"*, *"What did the team say on that task?"*, *"Reply on the task: done, @sara please check."* (`create_task` / `update_task` accept a teammate's name, `list_assignees`, `get_task`, `comment_on_task`).
 
 ## Case study feed
 

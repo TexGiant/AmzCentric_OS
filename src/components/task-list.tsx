@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Check, Circle, Pencil, Play, RotateCcw, Trash2 } from "lucide-react";
 import { deleteTask, setTaskStatus } from "@/app/meeting-actions";
 import { TaskEditForm } from "@/components/meeting-forms";
+import { CommentCount } from "@/components/task-collab";
 import { PendingButton } from "@/components/settings-forms";
 import { Pill, cn, type Tone } from "@/components/ui";
 import { shortDate } from "@/lib/dates";
@@ -14,7 +15,7 @@ function ownerLabel(t: Task) {
   return t.ownerName;
 }
 
-function StatusButton({ task, to, title, children, className }: { task: Task; to: Task["status"]; title: string; children: React.ReactNode; className?: string }) {
+export function StatusButton({ task, to, title, children, className }: { task: Task; to: Task["status"]; title: string; children: React.ReactNode; className?: string }) {
   return (
     <form action={setTaskStatus}>
       <input type="hidden" name="id" value={task.id} />
@@ -40,6 +41,7 @@ export function TaskList({
   brandNames,
   empty = "No tasks yet.",
   showMeetingLink = true,
+  comments,
 }: {
   tasks: Task[];
   /** Who each brand's tasks may be assigned to (owner picker), by brand slug or one list for all. */
@@ -52,6 +54,8 @@ export function TaskList({
   brandNames?: Record<string, string>;
   empty?: string;
   showMeetingLink?: boolean;
+  /** Comment count per task id. */
+  comments?: Record<string, number>;
 }) {
   if (!tasks.length) return <p className="px-6 py-8 text-center text-sm text-muted">{empty}</p>;
   return (
@@ -77,7 +81,12 @@ export function TaskList({
 
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className={cn("text-sm font-semibold", done ? "text-muted line-through" : "text-ink")}>{t.title}</span>
+                  <Link
+                    href={`/tasks/${t.id}`}
+                    className={cn("text-sm font-semibold [overflow-wrap:anywhere] hover:text-brand-ink hover:underline hover:underline-offset-2", done ? "text-muted line-through" : "text-ink")}
+                  >
+                    {t.title}
+                  </Link>
                   {t.status === "in_progress" && (
                     <Pill tone="info" dot>
                       In progress
@@ -99,6 +108,7 @@ export function TaskList({
                       {shortDate(t.dueDate)}
                     </span>
                   )}
+                  <CommentCount n={comments?.[t.id] ?? 0} />
                   {t.source !== "manual" && <span className="text-faint">{t.source === "ai" ? "From meeting (AI)" : "From Claude"}</span>}
                   {showMeetingLink && t.meetingId && (
                     <Link href={`/dashboard/${t.brandSlug}/meetings/${t.meetingId}`} className="text-faint hover:text-brand-ink hover:underline">

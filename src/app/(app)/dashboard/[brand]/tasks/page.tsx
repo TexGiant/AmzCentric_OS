@@ -4,6 +4,7 @@ import { TaskList, taskCounts } from "@/components/task-list";
 import { addDays } from "@/lib/dates";
 import { meetingStore } from "@/lib/meetings/store";
 import { assignableEmails, taskScope, visibleTasks } from "@/lib/rbac";
+import { collabStore } from "@/lib/tasks/collab";
 import { brandClock, getBrandOr404, param, type BrandParams, type SearchParams } from "@/lib/page";
 
 const VIEWS = [
@@ -30,6 +31,7 @@ export default async function TasksPage({ params, searchParams }: { params: Bran
     done: all.filter((t) => t.status === "done"),
     all,
   } as const;
+  const comments = Object.fromEntries(await collabStore().commentCounts(pick[view as keyof typeof pick].map((t) => t.id)));
   const c = taskCounts(all, clock.today);
   const doneWeek = all.filter((t) => t.status === "done" && t.completedAt && t.completedAt.slice(0, 10) >= addDays(clock.today, -6)).length;
 
@@ -63,6 +65,7 @@ export default async function TasksPage({ params, searchParams }: { params: Bran
           tasks={pick[view as keyof typeof pick]}
           team={team}
           today={clock.today}
+          comments={comments}
           empty={view === "mine" ? "Nothing assigned to you for this brand." : view === "done" ? "No finished tasks yet." : "No open tasks. Add one above or save a meeting."}
         />
       </Card>
