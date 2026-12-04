@@ -9,6 +9,7 @@ import { addDays, daysInMonth, monthStart, shortDate, todayInTz } from "@/lib/da
 import { isDemoMode } from "@/lib/env";
 import { acos, change, cvr, sum, type Totals } from "@/lib/metrics";
 import { INSIGHT_TYPES, TASK_PRIORITIES, meetingStore, type Insight, type Meeting, type NewTask, type Task } from "@/lib/meetings/store";
+import { taskChanged } from "@/lib/tasks/notify";
 
 /*
  * Turns a meeting's notes into a summary, insights, tasks and next week's agenda with Claude.
@@ -196,6 +197,12 @@ export async function applyAnalysis(
     });
     if (t) closed.push(t);
   }
+
+  // Owners hear about tasks assigned to them; creators hear about tasks the meeting closed.
+  const actor = opts.createdBy ?? "claude";
+  const before = new Map(open.map((t) => [t.id, { ...t }]));
+  for (const t of created) await taskChanged({ before: null, after: t, actor });
+  for (const t of closed) await taskChanged({ before: before.get(t.id) ?? null, after: t, actor });
 
   const insights: Insight[] = (a.insights ?? []).filter((i) => i.title?.trim()).map((i) => ({ type: i.type, title: i.title.trim(), detail: i.detail?.trim() ?? "" }));
   await store.updateMeeting(meeting.id, {

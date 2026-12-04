@@ -6,6 +6,7 @@ import { useEffect, useState, useTransition } from "react";
 import { Loader2 } from "lucide-react";
 import { LinkSpinner } from "@/components/link-pending";
 import { startNavigation } from "@/components/nav-progress";
+import { NotificationBell } from "@/components/task-collab";
 import {
   BarChart3,
   Bot,
@@ -183,7 +184,7 @@ export function Sidebar({
       <nav className="mt-5 flex-1 space-y-5 overflow-y-auto px-4 pb-6">
         <div>
           <NavItem href="/dashboard" label="All Brands" icon={BarChart3} active={pathname === "/dashboard"} />
-          {perms.has("tasks.view") && <NavItem href="/tasks" label="My Tasks" icon={ListTodo} active={pathname === "/tasks"} />}
+          {perms.has("tasks.view") && <NavItem href="/tasks" label="My Tasks" icon={ListTodo} active={pathname === "/tasks" || pathname.startsWith("/tasks/")} />}
           {perms.has("hr.self") && <NavItem href="/me" label="My Day" icon={CalendarCheck} active={pathname === "/me"} />}
           {perms.has("hr.manage") && <NavItem href="/hr" label="HR" icon={UserCheck} active={pathname === "/hr"} />}
         </div>
@@ -231,6 +232,11 @@ export function Sidebar({
           <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink-2" title={email}>
             {email}
           </span>
+          {perms.has("tasks.view") && (
+            <span className="hidden lg:block">
+              <NotificationBell desktop />
+            </span>
+          )}
           {!demo && (
             <form action={signOut}>
               <button className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-ink" aria-label="Sign out" title="Sign out">
@@ -247,9 +253,12 @@ export function Sidebar({
     <>
       <div className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-line bg-surface/90 px-4 backdrop-blur lg:hidden">
         <Logo size="sm" />
-        <button onClick={() => setOpen(true)} aria-label="Open menu" className="rounded-lg p-2 text-ink hover:bg-canvas">
-          <Menu className="size-5" strokeWidth={STROKE} />
-        </button>
+        <div className="flex items-center gap-1">
+          {perms.has("tasks.view") && <NotificationBell desktop={false} />}
+          <button onClick={() => setOpen(true)} aria-label="Open menu" className="rounded-lg p-2 text-ink hover:bg-canvas">
+            <Menu className="size-5" strokeWidth={STROKE} />
+          </button>
+        </div>
       </div>
       {open && <div className="fixed inset-0 z-40 bg-navy-800/45 backdrop-blur-[4px] lg:hidden" onClick={() => setOpen(false)} />}
       <aside
