@@ -20,7 +20,7 @@ export async function GET() {
     // Brands they've since lost access to drop out of the list.
     const items = list
       .filter((n) => !n.brandSlug || canSeeBrand(a, n.brandSlug))
-      .map((n) => ({ id: n.id, kind: n.kind, title: n.title, body: n.body, taskId: n.taskId, createdAt: n.createdAt, read: Boolean(n.readAt) }));
+      .map((n) => ({ id: n.id, kind: n.kind, title: n.title, body: n.body, taskId: n.taskId, link: n.link, createdAt: n.createdAt, read: Boolean(n.readAt) }));
     return NextResponse.json({ unread, items }, { headers: NO_STORE });
   } catch (e) {
     console.error("notifications list failed", e);

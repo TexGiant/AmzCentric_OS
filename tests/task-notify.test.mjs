@@ -55,7 +55,8 @@ test("names and emails: links, escaping, digest", () => {
   assert.ok(!e.html.includes("<script>") && !e.html.includes("<b>x</b>"), "user text is escaped");
   const d = digestEmail({ site: "https://os.amzcentric.com", name: "Ali", date: "2026-12-04", unread: 2, overdue: [{ ...task, overdue: true }], dueToday: [] });
   assert.equal(d.subject, "1 task needs you today (1 overdue)");
-  assert.match(d.text, /overdue since 2026-12-05/);
+  assert.match(d.text, /overdue since Sat, Dec 5/);
+  assert.match(taskEmail({ site: "x", kind: "assigned", actorName: "Sara", task }).text, /Due Sat, Dec 5/);
 });
 
 test("assigning by name: email, first name or full name; ambiguous names return every match", () => {

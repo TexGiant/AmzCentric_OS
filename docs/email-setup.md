@@ -2,13 +2,14 @@
 
 AmzCentric OS emails people when a task is assigned to them, when someone comments on or
 @mentions them on a task, and when a task they created is done, plus a morning digest of
-overdue and due-today tasks. Emails go through [Resend](https://resend.com) (free up to
+overdue and due-today tasks. The team board uses the same setup for the team meeting: a
+calendar invite when the meeting is set, and the join link before each meeting. Emails go through [Resend](https://resend.com) (free up to
 3,000 emails a month). Until it's set up, everything still shows under the bell in the app.
 
 ## 1. Run the database update
 
-Supabase → SQL editor → paste `supabase/migrations/0013_task_collaboration.sql` → Run.
-(Safe to run again.)
+Supabase → SQL editor → paste `supabase/migrations/0013_task_collaboration.sql` → Run, then
+the same for `0014_team_boards.sql` (the team board). Both are safe to run again.
 
 ## 2. Create a Resend account and verify a sending domain
 

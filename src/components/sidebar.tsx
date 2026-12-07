@@ -185,6 +185,7 @@ export function Sidebar({
         <div>
           <NavItem href="/dashboard" label="All Brands" icon={BarChart3} active={pathname === "/dashboard"} />
           {perms.has("tasks.view") && <NavItem href="/tasks" label="My Tasks" icon={ListTodo} active={pathname === "/tasks" || pathname.startsWith("/tasks/")} />}
+          {perms.has("tasks.view") && <NavItem href="/team" label="Team board" icon={MessagesSquare} active={pathname === "/team" || pathname.startsWith("/team/")} />}
           {perms.has("hr.self") && <NavItem href="/me" label="My Day" icon={CalendarCheck} active={pathname === "/me"} />}
           {perms.has("hr.manage") && <NavItem href="/hr" label="HR" icon={UserCheck} active={pathname === "/hr"} />}
         </div>
