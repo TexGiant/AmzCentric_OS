@@ -61,3 +61,16 @@ node docs/intro-video/render-video.js /tmp/changes render /tmp/changes/changes-s
 ```
 
 Music: "Safe Momentum" (Imprismed), Epidemic Sound, edited to 68.8 s.
+
+## Tasks video
+
+`AmzCentric-OS-Tasks.mp4` (~93 s): who can assign to whom, New task, the email, the bell, @mentions, the task conversation, Assigned by me, and assigning from Claude. The capture plays the story for real in demo mode (a brand manager assigns, the PPC manager replies, the task is started), so restart the server before re-running it. Run the app in demo mode on :3100, then:
+
+```bash
+mkdir -p /tmp/tasks/shots && cp -r <fonts dir> /tmp/tasks/fonts && cp public/brand/amzcentric-logo.png /tmp/tasks/logo.png
+node docs/intro-video/capture-tasks.js /tmp/tasks/shots   # also renders the real assignment email into an inbox frame
+node docs/intro-video/build-tasks.js /tmp/tasks
+node docs/intro-video/render-video.js /tmp/tasks render /tmp/tasks/tasks-silent.mp4 30
+```
+
+Music: "Safe Momentum" (Imprismed), Epidemic Sound, edited to 92.6 s.

@@ -105,13 +105,20 @@ export function displayName(email: string, people: Person[] = []): string {
 
 // ── Emails ──────────────────────────────────────────────────────────────
 
+/** "2026-12-11" → "Fri, Dec 11" (a calendar date, no timezone shift). */
+export function dayLabel(ymd: string): string {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return ymd;
+  return d.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
+}
+
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 function shell(site: string, heading: string, inner: string, footer: string): string {
   return `<!doctype html><html><body style="margin:0;background:#f5f6f8;font-family:Arial,Helvetica,sans-serif;color:#1f2937">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f5f6f8;padding:24px 0"><tr><td align="center">
 <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e5e7eb">
-<tr><td style="background:#000f22;padding:18px 24px"><img src="${esc(site)}/brand/email-logo.png" alt="AmzCentric OS" height="26" style="display:block"></td></tr>
+<tr><td style="background:#ffffff;padding:18px 24px;border-bottom:3px solid #f8a42e"><img src="${esc(site)}/brand/email-logo.png" alt="AmzCentric OS" height="26" style="display:block"></td></tr>
 <tr><td style="padding:24px"><h1 style="margin:0 0 14px;font-size:18px;line-height:1.35;color:#000f22">${heading}</h1>${inner}</td></tr>
 <tr><td style="padding:14px 24px;border-top:1px solid #eef0f3;font-size:12px;color:#6b7280">${footer}</td></tr>
 </table></td></tr></table></body></html>`;
@@ -131,7 +138,7 @@ export function taskEmail(o: {
 }): { subject: string; html: string; text: string } {
   const link = `${o.site}/tasks/${o.task.id}`;
   const subject = notificationTitle(o.kind, o.actorName, o.task.title);
-  const facts = [o.task.brandName ?? o.task.brandSlug, o.task.dueDate ? `Due ${o.task.dueDate}` : null, o.task.priority === "high" ? "High priority" : null].filter(Boolean).join(" · ");
+  const facts = [o.task.brandName ?? o.task.brandSlug, o.task.dueDate ? `Due ${dayLabel(o.task.dueDate)}` : null, o.task.priority === "high" ? "High priority" : null].filter(Boolean).join(" · ");
   const quote = o.comment
     ? `<div style="margin-top:14px;padding:12px 14px;border-left:3px solid #f8a42e;background:#fef8ee;border-radius:6px;font-size:14px;line-height:1.5;white-space:pre-wrap">${esc(o.comment.slice(0, 1500))}</div>`
     : "";
@@ -146,12 +153,12 @@ export function digestEmail(o: { site: string; name: string; dueToday: DigestTas
   const n = o.dueToday.length + o.overdue.length;
   const subject = `${n} task${n === 1 ? " needs" : "s need"} you today${o.overdue.length ? ` (${o.overdue.length} overdue)` : ""}`;
   const row = (t: DigestTask) =>
-    `<tr><td style="padding:8px 0;border-bottom:1px solid #f0f1f3;font-size:14px"><a href="${esc(`${o.site}/tasks/${t.id}`)}" style="color:#000f22;font-weight:bold;text-decoration:none">${esc(t.title)}</a><br><span style="font-size:12px;color:${t.overdue ? "#dc2626" : "#6b7280"}">${esc(t.brandName ?? t.brandSlug)} · ${t.overdue ? `Overdue since ${esc(t.dueDate ?? "")}` : "Due today"}</span></td></tr>`;
+    `<tr><td style="padding:8px 0;border-bottom:1px solid #f0f1f3;font-size:14px"><a href="${esc(`${o.site}/tasks/${t.id}`)}" style="color:#000f22;font-weight:bold;text-decoration:none">${esc(t.title)}</a><br><span style="font-size:12px;color:${t.overdue ? "#dc2626" : "#6b7280"}">${esc(t.brandName ?? t.brandSlug)} · ${t.overdue ? `Overdue since ${esc(t.dueDate ? dayLabel(t.dueDate) : "")}` : "Due today"}</span></td></tr>`;
   const section = (title: string, list: DigestTask[]) => (list.length ? `<h2 style="margin:18px 0 4px;font-size:14px;color:#6b7280">${title}</h2><table role="presentation" width="100%">${list.map(row).join("")}</table>` : "");
   const inner = `<p style="margin:0;font-size:14px">Good morning ${esc(o.name)}, here's what's on your plate.</p>${section("Overdue", o.overdue)}${section("Due today", o.dueToday)}${
     o.unread ? `<p style="margin-top:16px;font-size:13px;color:#6b7280">${o.unread} unread notification${o.unread === 1 ? "" : "s"} in the app.</p>` : ""
   }${button(`${o.site}/tasks`, "Open My Tasks")}`;
-  const text = `${subject}\n\n${[...o.overdue, ...o.dueToday].map((t) => `- ${t.title} (${t.brandName ?? t.brandSlug}, ${t.overdue ? `overdue since ${t.dueDate}` : "due today"}) ${o.site}/tasks/${t.id}`).join("\n")}\n\n${o.site}/tasks`;
+  const text = `${subject}\n\n${[...o.overdue, ...o.dueToday].map((t) => `- ${t.title} (${t.brandName ?? t.brandSlug}, ${t.overdue ? `overdue since ${t.dueDate ? dayLabel(t.dueDate) : ""}` : "due today"}) ${o.site}/tasks/${t.id}`).join("\n")}\n\n${o.site}/tasks`;
   return { subject, html: shell(o.site, esc(subject), inner, footer(o.site)), text };
 }
 
