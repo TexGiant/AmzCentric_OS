@@ -14,10 +14,12 @@ import type { NotifyKind, Person } from "@/lib/tasks/notify-rules";
 export type TaskComment = { id: string; taskId: string; author: string; body: string; mentions: string[]; createdAt: string };
 export type EventKind = "created" | "assigned" | "status" | "due" | "priority" | "edited";
 export type TaskEvent = { id: string; taskId: string; actor: string | null; kind: EventKind; detail: Record<string, string | null>; createdAt: string };
+/** Team board notifications (no task): an @mention in the chat, a meeting starting soon. */
+export type TeamNotifyKind = "team_mention" | "team_meeting";
 export type Notification = {
   id: string;
   recipient: string;
-  kind: NotifyKind;
+  kind: NotifyKind | TeamNotifyKind;
   taskId: string | null;
   brandSlug: string | null;
   actor: string | null;
@@ -26,8 +28,14 @@ export type Notification = {
   createdAt: string;
   readAt: string | null;
   emailStatus: "pending" | "sent" | "skipped" | "failed";
+  /** Where the bell takes you, for notifications that aren't about a task (migration 0014). */
+  link: string | null;
 };
-export type NewNotification = Pick<Notification, "recipient" | "kind" | "taskId" | "brandSlug" | "actor" | "title" | "body">;
+export type NewNotification = Pick<Notification, "recipient" | "kind" | "taskId" | "brandSlug" | "actor" | "title" | "body"> & {
+  link?: string | null;
+  /** "skipped" for in-app-only notifications, so the email retry leaves them alone. */
+  emailStatus?: "pending" | "skipped";
+};
 export type Prefs = { instantEmail: boolean; dailyDigest: boolean; lastDigestOn: string | null };
 export const DEFAULT_PREFS: Prefs = { instantEmail: true, dailyDigest: true, lastDigestOn: null };
 
@@ -66,7 +74,7 @@ function check<T>(res: { data: T; error: { message: string } | null }): T {
 type NRow = {
   id: string;
   recipient_email: string;
-  kind: NotifyKind;
+  kind: Notification["kind"];
   task_id: string | null;
   brand_slug: string | null;
   actor_email: string | null;
@@ -75,6 +83,7 @@ type NRow = {
   created_at: string;
   read_at: string | null;
   email_status: Notification["emailStatus"];
+  link?: string | null;
 };
 const toN = (r: NRow): Notification => ({
   id: r.id,
@@ -88,6 +97,7 @@ const toN = (r: NRow): Notification => ({
   createdAt: r.created_at,
   readAt: r.read_at,
   emailStatus: r.email_status,
+  link: r.link ?? null,
 });
 
 async function teamPeopleFor(brands: string[] | null): Promise<Map<string | null, Person[]>> {
@@ -166,7 +176,20 @@ const supabaseStore: CollabStore = {
     const data = check(
       await createAdminClient()
         .from("notifications")
-        .insert(rows.map((n) => ({ recipient_email: lc(n.recipient), kind: n.kind, task_id: n.taskId, brand_slug: n.brandSlug, actor_email: n.actor, title: n.title, body: n.body })))
+        .insert(
+          rows.map((n) => ({
+            recipient_email: lc(n.recipient),
+            kind: n.kind,
+            task_id: n.taskId,
+            brand_slug: n.brandSlug,
+            actor_email: n.actor,
+            title: n.title,
+            body: n.body,
+            email_status: n.emailStatus ?? "pending",
+            // Only team notifications set a link, so task notifications keep working before 0014.
+            ...(n.link ? { link: n.link } : {}),
+          })),
+        )
         .select("*"),
     ) as NRow[];
     return data.map(toN);
@@ -241,7 +264,7 @@ const demoStore: CollabStore = {
     mem().events.push({ ...e, id: randomUUID(), createdAt: new Date().toISOString() });
   },
   async addNotifications(rows) {
-    const out = rows.map((n) => ({ ...n, recipient: lc(n.recipient), id: randomUUID(), createdAt: new Date().toISOString(), readAt: null, emailStatus: "skipped" as const }));
+    const out = rows.map((n) => ({ ...n, recipient: lc(n.recipient), id: randomUUID(), createdAt: new Date().toISOString(), readAt: null, emailStatus: "skipped" as const, link: n.link ?? null }));
     mem().notes.push(...out);
     return out;
   },

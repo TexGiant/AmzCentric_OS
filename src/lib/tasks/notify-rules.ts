@@ -114,7 +114,7 @@ export function dayLabel(ymd: string): string {
 
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-function shell(site: string, heading: string, inner: string, footer: string): string {
+export function shell(site: string, heading: string, inner: string, footer: string): string {
   return `<!doctype html><html><body style="margin:0;background:#f5f6f8;font-family:Arial,Helvetica,sans-serif;color:#1f2937">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f5f6f8;padding:24px 0"><tr><td align="center">
 <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e5e7eb">
@@ -124,7 +124,7 @@ function shell(site: string, heading: string, inner: string, footer: string): st
 </table></td></tr></table></body></html>`;
 }
 
-const button = (href: string, label: string) =>
+export const button = (href: string, label: string) =>
   `<a href="${esc(href)}" style="display:inline-block;margin-top:18px;background:#f8a42e;color:#000814;text-decoration:none;font-weight:bold;font-size:14px;padding:11px 20px;border-radius:999px">${esc(label)}</a>`;
 
 const footer = (site: string) => `You get these emails from AmzCentric OS. Turn them off under My Tasks → Email settings (${esc(site.replace(/^https?:\/\//, ""))}/tasks).`;

@@ -229,7 +229,7 @@ export function CommentBox({ taskId, people }: { taskId: string; people: TeamOpt
 
 // ── Bell ────────────────────────────────────────────────────────────────
 
-type Note = { id: string; kind: string; title: string; body: string | null; taskId: string | null; createdAt: string; read: boolean };
+type Note = { id: string; kind: string; title: string; body: string | null; taskId: string | null; link: string | null; createdAt: string; read: boolean };
 
 function ago(iso: string): string {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
@@ -356,7 +356,8 @@ export function NotificationBell({ desktop }: { desktop: boolean }) {
                         onClick={() => {
                           if (!n.read) void markRead({ ids: [n.id] });
                           setOpen(false);
-                          if (n.taskId) router.push(`/tasks/${n.taskId}`);
+                          if (n.link?.startsWith("/")) router.push(n.link);
+                          else if (n.taskId) router.push(`/tasks/${n.taskId}`);
                         }}
                         className={cn("flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-canvas", !n.read && "bg-brand-soft/40")}
                       >

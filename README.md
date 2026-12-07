@@ -12,6 +12,7 @@ Internal Amazon advertising analytics for AmzCentric. One login for the team, on
 - **Goals**: monthly sales / spend / ACOS targets, pacing and month-end projection
 - **Meetings**: paste weekly client-call notes (or save them from Claude, or have a recorder push them). Claude writes a summary, insights tied to the brand's numbers, next week's agenda and tasks, and closes open tasks the call says are done
 - **Tasks**: per-brand task list with owners, due dates and priorities, plus **My Tasks** across every brand. Assign work to your team (they get an email), discuss each task in its own comment thread with @mentions, and follow everything from the notification bell
+- **Team board**: one board per brand manager and the people who report to them: a group chat with @mentions, the team's recurring meeting link (posted in the chat and emailed before every meeting, plus a calendar invite), and meeting transcripts (e.g. from MeetGeek) that Claude turns into tasks
 - **Settings** (admins): Amazon OAuth connections (NA/EU/FE), brands, data sync (backfill and job queue), team roles and brand assignments, audit log
 - **Role-based access**: Admin, Brand manager, PPC manager and Catalog manager roles; everyone except admins sees only the brands assigned to them (see *Roles & access*)
 
@@ -72,6 +73,9 @@ Marketing Stream ──SNS──► SQS ──(every 10 min)──► stream_tra
 | `/settings/seller-central` | session, Admin | Connect Seller Central, link brands, FC regions, sync status |
 | `/api/spapi/authorize` → Amazon → `/api/spapi/login` → `/api/spapi/callback` | session, Admin | Seller Central (SP-API) authorization |
 | `/api/cron/seller-central` · `seller-central-poll` | `CRON_SECRET` bearer | Request SP-API reports daily; collect them every 30 min |
+| `/team`, `/team/[id]` | session (board members, admins) | Team board: chat, team meeting, transcripts → tasks |
+| `/api/team/[id]/messages` | session (board members, admins) | Team chat: poll for new messages, post one |
+| `/api/cron/task-emails` | `CRON_SECRET` bearer | Every 15 min: task email retries, morning digest, team meeting reminders |
 
 ---
 
@@ -198,6 +202,15 @@ Run `supabase/migrations/0013_task_collaboration.sql` once.
 - **Each task has a page** (`/tasks/[id]`, the title links there): details, status buttons, edit / reassign, and a conversation thread mixing comments with activity (created, assigned, status, due date, priority). Type `@` to mention a teammate who can open the task.
 - **Notifications** (`src/lib/tasks/notify-rules.ts` decides who hears what; `notify.ts` sends): in the bell (sidebar, polled every 30 seconds) and by email through Resend when `RESEND_API_KEY` and `EMAIL_FROM` are set. Changes from the app, meeting analysis and the Claude connector all notify. Failed emails are retried every 15 minutes for 2 hours, and a morning digest goes out on work days an hour before the office opens (office hours and timezone from Settings → HR). Setup: [`docs/email-setup.md`](docs/email-setup.md).
 - **From Claude:** *"Assign Ali a task on Harbor & Pine to cut broad bids 15% by Friday"*, *"What did the team say on that task?"*, *"Reply on the task: done, @sara please check."* (`create_task` / `update_task` accept a teammate's name, `list_assignees`, `get_task`, `comment_on_task`).
+
+### Team board
+
+Run `supabase/migrations/0014_team_boards.sql` once (after 0013).
+
+- **Who's on which board:** each brand manager (or anyone people report to) has a board with everyone whose *Reports to* is them (Settings → Team). Members open their manager's board from **Team board** in the sidebar; admins can open every board. Rules: `src/lib/team/rules.ts`.
+- **Chat:** messages appear for everyone within a few seconds (the page polls `/api/team/[id]/messages`). `@name` rings that teammate's bell.
+- **Team meeting:** the manager (or an admin) pastes the Google Meet / Zoom link once and picks weekly (a day) or every work day, the time (office time from Settings → HR), length and reminder. Saving posts a note in the chat and emails every member a calendar invite (`.ics`). Before each meeting the cron posts *"Team meeting starts at 11:00 AM · Join"* in the chat, rings everyone's bell and emails the link (to people with instant emails on).
+- **Recording → tasks:** after the meeting, the manager pastes the transcript (MeetGeek's free plan works: copy it from MeetGeek) into *Meeting notes → tasks*. Claude (`src/lib/team/analyze.ts`, needs `ANTHROPIC_API_KEY`) writes a summary, files each task under the brand it's about and assigns it to the teammate who took it on (only team members who can see that brand). The summary and the task list are posted in the chat, and owners get the usual assignment notification and email. The board shows a step-by-step MeetGeek guide.
 
 ## Case study feed
 

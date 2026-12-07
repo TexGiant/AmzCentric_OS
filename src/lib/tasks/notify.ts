@@ -16,6 +16,7 @@ import {
   statusRecipients,
   taskEmail,
   type DigestTask,
+  type NotifyKind,
   type Person,
   type Recipient,
   type TaskRef,
@@ -27,6 +28,8 @@ import {
  */
 
 const lc = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
+const TASK_KINDS: readonly string[] = ["assigned", "comment", "mention", "done", "reopened"] satisfies NotifyKind[];
+const isTaskKind = (k: Notification["kind"]): k is NotifyKind => TASK_KINDS.includes(k);
 
 async function brandName(slug: string): Promise<string> {
   const brands = await (isDemoMode() ? demoSource : adminSource).listBrands();
@@ -114,6 +117,7 @@ async function deliver(notes: Notification[], ref: TaskRef, actorName: string, b
   if (isDemoMode()) return; // demo: in-app only
   const store = collabStore();
   for (const n of notes) {
+    if (!isTaskKind(n.kind)) continue;
     try {
       const prefs = await store.getPrefs(n.recipient);
       if (!emailConfigured() || !prefs.instantEmail) {
@@ -141,7 +145,7 @@ export async function retryPendingEmails(): Promise<{ sent: number; failed: numb
     try {
       const prefs = await store.getPrefs(n.recipient);
       const task = n.taskId ? await meetingStore().getTask(n.taskId) : null;
-      if (!prefs.instantEmail || !task) {
+      if (!prefs.instantEmail || !task || !isTaskKind(n.kind)) {
         await store.setEmailStatus(n.id, "skipped", !task ? "task deleted" : "instant emails off");
         out.skipped++;
         continue;
