@@ -40,8 +40,9 @@ test("pending requests come with the policy check and balances", async () => {
 
 test("the bot approves within policy, can't approve outside it, escalates with a reason, never declines", async () => {
   const ctx = await hrContext();
-  // Annual leave for tomorrow: breaks the 3-day notice rule.
-  let start = addDays(ctx.today, 1);
+  // Annual leave starting today (or the next work day, at most 2 days away): breaks the 3-day
+  // notice rule whatever day the test runs. ("Tomorrow" didn't on Fridays: Monday is 3 days out.)
+  let start = ctx.today;
   while (![1, 2, 3, 4, 5].includes(new Date(`${start}T00:00:00Z`).getUTCDay())) start = addDays(start, 1);
   const late = await hrStore().createRequest({ email: "nina@amzcentric.com", type: "annual", startDate: start, endDate: start, session: "full", days: 1, reason: "Wedding" });
 

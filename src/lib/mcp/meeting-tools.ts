@@ -7,6 +7,9 @@ import { siteUrl } from "@/lib/env";
 import { MAX_NOTES_CHARS, analysisEnabled, analyzeMeeting, applyAnalysis } from "@/lib/meetings/analyze";
 import { INSIGHT_TYPES, TASK_PRIORITIES, TASK_STATUSES, meetingStore, type Meeting, type Task, type TaskPatch } from "@/lib/meetings/store";
 import type { McpUser } from "@/lib/oauth";
+import { collabStore } from "@/lib/tasks/collab";
+import { postComment, taskChanged } from "@/lib/tasks/notify";
+import { displayName, matchPeople } from "@/lib/tasks/notify-rules";
 import { assignableEmails, canSeeBrand, canSeeTask, taskScope, visibleTasks, type Access } from "@/lib/rbac";
 
 /* Meetings + tasks tools for the AmzCentric OS connector. */
@@ -56,15 +59,40 @@ export function registerMeetingTools(server: McpServer, d: Deps) {
   const a0 = d.access;
   const assignable = async (brand: string) => assignableEmails(a0, await store.brandMembers(brand));
 
-  /** Same rule as the app: only teammates this person may assign to on the brand; anyone else is a name. */
+  /** Teammates this person may assign tasks to on the brand, with names and roles. */
+  const assignablePeople = async (brand: string) => {
+    const allowed = new Set(await assignable(brand));
+    return (await collabStore().people(brand)).filter((p) => allowed.has(p.email.toLowerCase()));
+  };
+
+  /**
+   * Same rule as the app: only teammates this person may assign to on the brand. "me", a
+   * teammate's email or name ("Ali") becomes an assignment; anyone else (e.g. the client) is
+   * kept as a plain name.
+   */
   async function ownerFor(owner: string | null | undefined, brand: string) {
-    const s = splitOwner(owner);
-    if (s.owner_email) {
-      if (!(await assignable(brand)).includes(s.owner_email)) d.fail(`You can't assign tasks to ${s.owner_email} on this brand.`);
-      if (taskScope(a0) === "own" && s.owner_email !== a0.email) d.fail("Your role can only create tasks for yourself.");
-      return { ownerEmail: s.owner_email, ownerName: null };
+    const raw = owner?.trim() ?? "";
+    const s = splitOwner(raw.toLowerCase() === "me" ? d.user.email : raw);
+    let email = s.owner_email;
+    if (!email && s.owner_name) {
+      const team = await collabStore().people(brand);
+      const hits = matchPeople(s.owner_name, team);
+      if (hits.length > 1) d.fail(`"${s.owner_name}" could be ${hits.map((p) => `${displayName(p.email, team)} (${p.email})`).join(" or ")}. Use the email.`);
+      if (hits.length === 1) email = hits[0].email.toLowerCase();
+    }
+    if (email) {
+      if (!(await assignable(brand)).includes(email)) d.fail(`You can't assign tasks to ${email} on this brand. Call list_assignees to see who you can.`);
+      if (taskScope(a0) === "own" && email !== a0.email) d.fail("Your role can only create tasks for yourself.");
+      return { ownerEmail: email, ownerName: null };
     }
     return { ownerEmail: null, ownerName: s.owner_name };
+  }
+
+  /** The task, if this person can see it; otherwise fail as if it doesn't exist. */
+  async function seeTask(id: string): Promise<Task> {
+    const t = await store.getTask(id.trim());
+    if (!t || !canSeeTask(a0, t)) d.fail(`No task with id ${id}.`);
+    return t!;
   }
 
   server.registerTool(
@@ -288,12 +316,15 @@ export function registerMeetingTools(server: McpServer, d: Deps) {
     "create_task",
     {
       title: "Create a task",
-      description: "Add a task to a brand's Tasks tab, created by the signed-in teammate. Owner: a teammate email or a name.",
+      description:
+        "Create a task on a brand and assign it. The owner gets an email and an in-app notification. " +
+        "Owner: 'me', a teammate's email or name (e.g. 'Ali'), or a name outside the team (e.g. the client). " +
+        "Admins can assign anyone on the brand; brand managers their team (direct reports); others only themselves. Call list_assignees to see who.",
       inputSchema: {
         brand: z.string().describe("Brand slug or name"),
         title: z.string().min(3).max(300).describe("Starts with a verb"),
         detail: z.string().max(1000).optional(),
-        owner: z.string().max(200).optional(),
+        owner: z.string().max(200).optional().describe("'me' (default), a teammate's email or name, or an outside name"),
         due_date: ymd.optional(),
         priority: z.enum(TASK_PRIORITIES).optional().describe("Default medium"),
         meeting_id: z.string().optional().describe("Link it to a meeting"),
@@ -319,7 +350,8 @@ export function registerMeetingTools(server: McpServer, d: Deps) {
           createdBy: d.user.email,
         },
       ]);
-      return { created: true, task: taskOut(t), url: `${siteUrl()}/dashboard/${b.slug}/tasks` };
+      after(() => taskChanged({ before: null, after: t, actor: d.user.email }));
+      return { created: true, task: taskOut(t), url: `${siteUrl()}/tasks/${t.id}` };
     }),
   );
 
@@ -334,7 +366,7 @@ export function registerMeetingTools(server: McpServer, d: Deps) {
         note: z.string().max(500).optional().describe("Why it's done (shown with the task)"),
         title: z.string().min(3).max(300).optional(),
         detail: z.string().max(1000).optional(),
-        owner: z.string().max(200).optional().describe("Teammate email or a name; empty string clears it"),
+        owner: z.string().max(200).optional().describe("Reassign: 'me', a teammate's email or name, or an outside name; empty string clears it. The new owner is emailed."),
         due_date: z.string().optional().describe("YYYY-MM-DD; empty string clears it"),
         priority: z.enum(TASK_PRIORITIES).optional(),
       },
@@ -351,9 +383,8 @@ export function registerMeetingTools(server: McpServer, d: Deps) {
         due_date?: string;
         priority?: (typeof TASK_PRIORITIES)[number];
       }) => {
-        const existing = await store.getTask(a.task_id.trim());
         // Tasks they can't see look exactly like tasks that don't exist.
-        if (!existing || !canSeeTask(a0, existing)) d.fail(`No task with id ${a.task_id}.`);
+        const existing = await seeTask(a.task_id);
         if (a.due_date && !YMD.test(a.due_date)) d.fail("due_date must be YYYY-MM-DD.");
         const patch: TaskPatch = {
           status: a.status,
@@ -363,10 +394,65 @@ export function registerMeetingTools(server: McpServer, d: Deps) {
           priority: a.priority,
           ...(a.owner === undefined ? {} : await ownerFor(a.owner, existing!.brandSlug)),
         };
+        const before = { ...existing! };
         let t = await store.updateTask(existing!.id, patch);
         if (t && a.status === "done") t = await store.updateTask(t.id, { completedNote: a.note?.trim() || `Marked done by ${d.user.email} via Claude` });
-        return { updated: true, task: taskOut(t!) };
+        const changed = t;
+        if (changed) after(() => taskChanged({ before, after: changed, actor: d.user.email }));
+        return { updated: true, task: taskOut(t!), url: `${siteUrl()}/tasks/${existing!.id}` };
       },
     ),
+  );
+  server.registerTool(
+    "list_assignees",
+    {
+      title: "Who can I assign tasks to?",
+      description: "Teammates the signed-in teammate can assign tasks to on a brand, with their roles.",
+      inputSchema: { brand: z.string().describe("Brand slug or name") },
+      annotations: READ,
+    },
+    d.run(async (a: { brand: string }) => {
+      const b = await d.brandOf(a.brand);
+      const team = await collabStore().people(b.slug);
+      const people = await assignablePeople(b.slug);
+      return { brand: b.slug, assignees: people.map((p) => ({ email: p.email, name: displayName(p.email, team), roles: p.roles })) };
+    }),
+  );
+
+  server.registerTool(
+    "get_task",
+    {
+      title: "Get a task with its conversation",
+      description: "One task with its comments (the team's conversation on it) and activity (assigned, status, due date changes).",
+      inputSchema: { task_id: z.string() },
+      annotations: READ,
+    },
+    d.run(async (a: { task_id: string }) => {
+      const t = await seeTask(a.task_id);
+      const collab = collabStore();
+      const [comments, events, team] = await Promise.all([collab.listComments(t.id), collab.listEvents(t.id), collab.people(t.brandSlug)]);
+      return {
+        task: taskOut(t),
+        url: `${siteUrl()}/tasks/${t.id}`,
+        comments: comments.map((c) => ({ by: displayName(c.author, team), email: c.author, at: c.createdAt, text: c.body })),
+        activity: events.map((e) => ({ by: e.actor ? displayName(e.actor, team) : null, at: e.createdAt, kind: e.kind, ...e.detail })),
+      };
+    }),
+  );
+
+  server.registerTool(
+    "comment_on_task",
+    {
+      title: "Comment on a task",
+      description:
+        "Post a comment on a task as the signed-in teammate. @mention teammates by name or email (e.g. '@ali') to notify them; the owner, creator and earlier commenters are notified too (in the app and by email).",
+      inputSchema: { task_id: z.string(), text: z.string().min(1).max(5000) },
+      annotations: WRITE,
+    },
+    d.run(async (a: { task_id: string; text: string }) => {
+      const t = await seeTask(a.task_id);
+      const c = await postComment(t, d.user.email, a.text);
+      return { posted: true, comment_id: c.id, mentioned: c.mentions, url: `${siteUrl()}/tasks/${t.id}` };
+    }),
   );
 }

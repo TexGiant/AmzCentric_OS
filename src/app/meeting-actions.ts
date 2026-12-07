@@ -8,6 +8,7 @@ import { audit } from "@/lib/audit";
 import { MAX_NOTES_CHARS, analyzeMeeting } from "@/lib/meetings/analyze";
 import { TASK_PRIORITIES, TASK_STATUSES, meetingStore, type Task, type TaskPriority, type TaskStatus } from "@/lib/meetings/store";
 import { assignableEmails, can, canSeeTask, taskScope, type Access } from "@/lib/rbac";
+import { taskChanged } from "@/lib/tasks/notify";
 
 export type FormState = { ok?: boolean; error?: string; message?: string };
 
@@ -17,7 +18,7 @@ const NO = { error: "You don't have access to do that." };
 
 function refresh(brand: string) {
   revalidatePath(`/dashboard/${brand}`, "layout");
-  revalidatePath("/tasks");
+  revalidatePath("/tasks", "layout"); // My Tasks and each task's page
 }
 
 /**
@@ -134,6 +135,7 @@ export async function createTask(_: FormState, form: FormData): Promise<FormStat
       },
     ]);
     await audit({ action: "task.create", actor: a, brand, target: t.id, detail: { title: t.title, owner: t.ownerEmail ?? t.ownerName } });
+    after(() => taskChanged({ before: null, after: t, actor: a.email }));
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Could not save the task." };
   }
@@ -146,9 +148,11 @@ export async function setTaskStatus(form: FormData) {
   const status = str(form, "status") as TaskStatus;
   if (!TASK_STATUSES.includes(status)) return;
   const t = await visibleTask(a, str(form, "id"));
-  if (!t) return;
-  await meetingStore().updateTask(t.id, { status });
-  await audit({ action: "task.status", actor: a, brand: t.brandSlug, target: t.id, detail: { from: t.status, to: status } });
+  if (!t || t.status === status) return;
+  const before = { ...t };
+  const updated = await meetingStore().updateTask(t.id, { status });
+  await audit({ action: "task.status", actor: a, brand: t.brandSlug, target: t.id, detail: { from: before.status, to: status } });
+  if (updated) after(() => taskChanged({ before, after: updated, actor: a.email }));
   refresh(t.brandSlug);
 }
 
@@ -165,7 +169,8 @@ export async function updateTask(_: FormState, form: FormData): Promise<FormStat
   const unchanged = rawOwner.toLowerCase() === (t.ownerEmail ?? t.ownerName ?? "").toLowerCase();
   const owner = unchanged ? { ownerEmail: t.ownerEmail, ownerName: t.ownerName } : await resolveOwner(a, t.brandSlug, rawOwner);
   if ("error" in owner) return owner;
-  await meetingStore().updateTask(t.id, {
+  const before = { ...t };
+  const updated = await meetingStore().updateTask(t.id, {
     title: title.slice(0, 300),
     detail: str(form, "detail") || null,
     ...owner,
@@ -173,6 +178,7 @@ export async function updateTask(_: FormState, form: FormData): Promise<FormStat
     priority: TASK_PRIORITIES.includes(priority) ? priority : "medium",
   });
   await audit({ action: "task.update", actor: a, brand: t.brandSlug, target: t.id, detail: { title, owner: owner.ownerEmail ?? owner.ownerName } });
+  if (updated) after(() => taskChanged({ before, after: updated, actor: a.email }));
   refresh(t.brandSlug);
   return { ok: true, message: "Saved." };
 }
