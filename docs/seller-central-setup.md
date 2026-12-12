@@ -4,29 +4,53 @@ Stock & Prime health needs read-only access to each client's Seller Central acco
 
 ## 1. Register as an SP-API developer (once, Amazon reviews it)
 
-1. Sign in to Seller Central with the AmzCentric account → **Apps and Services → Develop Apps** (Partner Network).
-2. Register as a developer. As an agency managing clients' accounts, choose the option for a solution provider that serves other sellers.
-3. Request these roles. You must describe how each one is used; say the data is read-only, for internal reporting:
-   - **Amazon Fulfillment**: inventory ledger by fulfillment center, reserved inventory.
-   - **Inventory and Order Tracking**: Amazon-fulfilled shipments (date, SKU, ship-to state, shipping FC). Customer names and addresses are not stored.
-   - **Brand Analytics**: Search Catalog Performance (search funnel by shipping speed). Needs Brand Registry.
-4. Wait for approval. It usually takes days, sometimes a few weeks, and Amazon may ask follow-up questions.
+Registration now happens in the **Solution Provider Portal** (https://solutionproviderportal.amazon.com), not Seller Central's Develop Apps page.
+
+1. **Portal account.** Sign in with the Amazon account that will own the app. "Not Authorized" means there is no portal account yet: choose **Register**, enroll the account and pick **Build applications that use SP APIs**.
+2. **Verify your identity.** Have ready: the company registration number and registered address, a government ID or passport, a recent bank or credit card statement, and a phone for a PIN. Amazon ends with a short video call; keep the photo ID at hand.
+3. **Developer profile** (**Get started** once identity is verified):
+   - **Contact information**: the company name, `https://amzcentric.com`, country, primary contact.
+   - **Data access**: **Public developer**. The app serves several clients' seller accounts, which is what "public" means; it does not have to be listed in the Appstore.
+   - **Roles**: tick only these three. None is a restricted (PII) role, so the review is the standard one (about 1–2 weeks). Ticking a restricted role (e.g. Direct-to-Consumer Shipping, Tax Invoicing) adds a security audit and a call with Amazon, and the app doesn't need one.
+     - **Amazon Fulfillment**: inventory ledger by fulfillment center, reserved inventory.
+     - **Inventory and Order Tracking**: Amazon-fulfilled shipments (date, SKU, ship-to state, shipping FC). Without a restricted role Amazon leaves buyer names and addresses out of the report, and the app doesn't store them.
+     - **Brand Analytics**: Search Catalog Performance (search funnel by shipping speed). Needs Brand Registry.
+   - **Use cases**: see the text below.
+   - **Security controls**: answer for how the team actually works. What the app itself does is listed below; questions about people and process (MFA on the team's accounts, who has access, incident response, staff training) only you can answer.
+   - **Agreement**: read the Acceptable Use Policy and Data Protection Policy, tick the box, **Register**.
+4. Wait for approval, and answer Amazon's follow-up emails quickly; slow replies are the usual cause of long reviews. Roles can be added later.
+
+**Use case text** (adjust freely):
+
+> AmzCentric is an Amazon agency. AmzCentric OS is our internal workspace for the client brands we manage; it is not sold or listed for other companies. Each client authorizes the app from their own Seller Central account. We use read-only reports to show the client's FBA stock by fulfillment center, reserved inventory, Amazon-fulfilled shipments aggregated by ship-to state and fulfillment center, and Brand Analytics search performance by shipping speed. This lets our account managers spot stock that is placed far from demand and protect Prime fast-delivery eligibility. The app makes no changes to the seller account. We do not request or store buyer names, addresses or other personal data.
+
+**What the app does, for the security answers:**
+- Read-only: it only requests reports (Reports API) and never writes to a seller account.
+- Each seller's refresh token is encrypted at rest with AES-256-GCM (`src/lib/crypto.ts`); the key is a Vercel environment variable, never in code.
+- LWA credentials live only in Vercel environment variables.
+- All traffic is HTTPS (Vercel). The database is Supabase Postgres with row-level security; only admins can connect seller accounts or see the connection list, and every connection is written to the audit log.
+- Only aggregated stock and shipment data is stored (no buyer data). Shipment rows are kept per day × SKU × state × FC.
 
 ## 2. Create the app
 
-In **Develop Apps → Add new app client**:
+After the developer profile is approved, in the Solution Provider Portal choose **Add new app client**:
 
 | Field | Value |
 |---|---|
-| API type | SP API |
+| App name | AmzCentric OS |
+| API type | SP-API |
+| Application type | Production |
+| User access | Sellers |
 | Roles | the three above |
 | OAuth Login URI | `https://os.amzcentric.com/api/spapi/login` |
 | OAuth Redirect URI | `https://os.amzcentric.com/api/spapi/callback` |
 
-Then open **View** on the LWA credentials and copy:
+**Save and exit** creates the app in Draft. Then open **View** on the LWA credentials and copy:
 - the app ID (`amzn1.sp.solution…` or `amzn1.sellerapps.app…`)
 - the LWA client ID
 - the LWA client secret
+
+Amazon deactivates an app that makes no successful call for 90 days, for good. The daily sync keeps it active once a seller is connected, so connect the first one soon after creating the app.
 
 ## 3. Vercel
 
