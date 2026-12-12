@@ -14,7 +14,7 @@ Last updated: 2026-12-12.
 | Amazon Ads / Seller Central | Amazon | The app only reads. Never add code that changes a client's Amazon account. |
 | AmzCentric OS connector | claude.ai connector (MCP) | Lets Claude read brand data, tasks and meetings as the signed-in teammate. Optional for code work. |
 | Team SOP | A Claude Doc that Zain owns (he has the link) | It has a section for every feature. Update it when a feature changes. Zain must share it with the new account. |
-| Video SOPs | Not in the repo (licensed music, public repo) | The scripts are in `docs/intro-video/` (see its README). Music: Epidemic Sound connector, track "Safe Momentum" (Imprismed). Rendered videos are kept by Zain. |
+| Video SOPs | Not in the repo (licensed music, public repo) | The scripts are in `docs/intro-video/` (see its README). Music: Epidemic Sound connector, track "Safe Momentum" (Imprismed). The finished videos, fonts, logo, music edits and an export of the SOP are in `AmzCentric-OS-Handover.zip`, which Zain keeps (ask him for it). |
 
 Secrets (API keys, tokens, client data) never go into code, chat, commits or PRs. If a task needs a key, ask Zain to set it in Vercel or in the cloud environment's settings.
 
