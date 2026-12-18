@@ -269,6 +269,14 @@ The UI follows **AmzCentric CSS v1.0**: white pages, navy `#000F22` ink, amber `
 - Logo: `public/brand/amzcentric-logo.png` (light surfaces). Favicon and Apple icon are cut from the "A" mark (`src/app/icon.png`, `src/app/apple-icon.png`)
 - Charts: navy = sales, amber = spend, amber dashed lines = logged actions
 
+## Passwords & two-step sign-in
+
+- Passwords need at least 12 characters (`src/lib/password-rules.ts`). Set the same minimum in Supabase → Authentication → Providers → Email so Supabase enforces it too.
+- Anyone can turn on an authenticator app (Google Authenticator, 1Password, Authy and the like) from the shield icon in the sidebar (`/account/security`). Once it's on, every sign-in asks for the 6-digit code at `/login/mfa`, and the proxy blocks all pages and APIs until the code is entered.
+- `MFA_REQUIRED=true` sends anyone without an authenticator to the setup page before they can use the app. Set up your own first, then turn it on in Vercel and redeploy.
+- Lost phone: an admin opens the person in **Settings → Team** and presses **Reset two-step sign-in**. They set it up again at their next sign-in. Set-up, removal, verification and resets are in the audit log.
+- Supabase's TOTP multi-factor setting must be on (it is by default).
+
 ## Environment variables
 
 See `.env.example`. With `NEXT_PUBLIC_SUPABASE_URL` empty (or `DEMO_MODE=true`) the app runs on generated demo data and skips auth.

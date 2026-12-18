@@ -1,5 +1,5 @@
 import { Avatar, Card, CardHeader, PageHeader, Pill, buttonClass } from "@/components/ui";
-import { AccountActions, InviteForm, MemberForm } from "@/components/team-forms";
+import { AccountActions, InviteForm, MemberForm, TwoStepReset } from "@/components/team-forms";
 import { removeMember } from "@/app/team-actions";
 import { requireAdminAccess } from "@/lib/access";
 import { data } from "@/lib/data";
@@ -106,7 +106,10 @@ export default async function TeamPage() {
                   </summary>
                   <MemberForm userId={m.id} brands={brands} managers={managers} roles={m.roles} assigned={m.brands} reportsTo={m.reportsTo} />
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-canvas/50 px-6 py-3">
-                    <AccountActions userId={m.id} invited={m.invited} />
+                    <div className="flex flex-wrap items-center gap-3">
+                      <AccountActions userId={m.id} invited={m.invited} />
+                      {!m.invited && <TwoStepReset userId={m.id} />}
+                    </div>
                     {m.id !== me.userId && (
                       <form action={removeMember}>
                         <input type="hidden" name="user_id" value={m.id} />

@@ -29,6 +29,7 @@ import {
   Package,
   PlugZap,
   Search,
+  ShieldCheck,
   Store,
   Tags,
   Target,
@@ -237,6 +238,11 @@ export function Sidebar({
             <span className="hidden lg:block">
               <NotificationBell desktop />
             </span>
+          )}
+          {!demo && (
+            <Link href="/account/security" className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-ink" aria-label="Two-step sign-in" title="Two-step sign-in">
+              <ShieldCheck className="size-4" strokeWidth={STROKE} />
+            </Link>
           )}
           {!demo && (
             <form action={signOut}>
