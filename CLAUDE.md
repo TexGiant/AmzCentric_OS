@@ -13,6 +13,7 @@ Zain (owner) asks Claude Code directly, in a session. Claude builds it, tests it
 - Live: https://os.amzcentric.com
 - Supabase: Claude never connects to the production project. Test database changes on a local Postgres (with a stub of Supabase's `auth` schema and roles) and app changes in demo mode.
 - Read `AGENTS.md` first: this Next.js version has breaking changes (e.g. `params`/`searchParams` are Promises, `proxy.ts` not `middleware.ts`).
+- Taking over in a new account or session? Read `docs/HANDOFF.md`: what's built, what's waiting on Zain, work in progress, and the access you need.
 
 ## Commands
 - Install: `npm ci`

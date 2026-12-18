@@ -74,3 +74,18 @@ node docs/intro-video/render-video.js /tmp/tasks render /tmp/tasks/tasks-silent.
 ```
 
 Music: "Safe Momentum" (Imprismed), Epidemic Sound, edited to 92.6 s.
+
+## Team board video
+
+`AmzCentric-OS-Team-Board.mp4` (~93 s): what the team board is and who's on it, the chat with @mentions, setting up the weekly meeting (Saturday), the reminder in the chat and the bell, the calendar invite email, recording with MeetGeek's free plan, and pasting the transcript so Claude posts a summary and creates the tasks. The capture plays the story for real in demo mode, so restart the server before re-running it. Run the app in demo mode on :3100 with `CRON_SECRET` set (the capture calls the reminder cron), then:
+
+```bash
+mkdir -p /tmp/team/shots && cp -r <fonts dir> /tmp/team/fonts && cp public/brand/amzcentric-logo.png /tmp/team/logo.png
+node --import ./tests/support/alias.mjs docs/intro-video/capture-team.js /tmp/team/shots   # also renders the real invite email into an inbox frame
+node docs/intro-video/build-team.js /tmp/team
+node docs/intro-video/render-video.js /tmp/team render /tmp/team/team-silent.mp4 30
+```
+
+The summary step needs Claude to read the transcript: run the capture with `ANTHROPIC_API_KEY` set, or the board shows "Automatic tasks are off" instead of the summary.
+
+Music: "Safe Momentum" (Imprismed), Epidemic Sound, edited to 93.0 s.
