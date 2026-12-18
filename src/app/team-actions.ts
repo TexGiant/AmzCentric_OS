@@ -200,3 +200,23 @@ export async function sendPasswordReset(_: TeamFormState, form: FormData): Promi
   await audit({ action: "team.password_reset", actor: me, target: u.user.email });
   return { ok: true, message: `Reset email sent to ${u.user.email}. The link works once.` };
 }
+
+/** Clears a teammate's authenticator apps so they can set up a new one (lost or replaced phone). */
+export async function resetTwoStep(_: TeamFormState, form: FormData): Promise<TeamFormState> {
+  const me = await requireAdminAccess();
+  if (isDemoMode()) return DEMO;
+  const id = String(form.get("user_id") ?? "");
+  const db = createAdminClient();
+  const { data: u } = await db.auth.admin.getUserById(id);
+  if (!u.user?.email) return { error: "That person no longer exists." };
+  const { data, error } = await db.auth.admin.mfa.listFactors({ userId: id });
+  if (error) return { error: error.message };
+  const factors = data?.factors ?? [];
+  if (factors.length === 0) return { ok: true, message: `${u.user.email} has no two-step sign-in set up.` };
+  for (const f of factors) {
+    const { error: delError } = await db.auth.admin.mfa.deleteFactor({ id: f.id, userId: id });
+    if (delError) return { error: delError.message };
+  }
+  await audit({ action: "team.mfa_reset", actor: me, target: u.user.email, detail: { removed: factors.length } });
+  return { ok: true, message: `Two-step sign-in reset for ${u.user.email}. They set it up again at their next sign-in.` };
+}

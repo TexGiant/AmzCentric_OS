@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { startNavigation } from "@/components/nav-progress";
 import { createClient } from "@/lib/supabase/client";
+import { MFA_VERIFY_PATH } from "@/lib/mfa";
+import { MIN_PASSWORD_LENGTH, passwordProblem } from "@/lib/password-rules";
 import { Eyebrow, Logo, buttonClass, cn, inputClass } from "@/components/ui";
 
 export default function SetPasswordPage() {
@@ -24,11 +26,16 @@ export default function SetPasswordPage() {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const password = String(form.get("password"));
-    if (password.length < 10) return setError("Use at least 10 characters.");
-    if (password !== String(form.get("confirm"))) return setError("Passwords don't match.");
+    const problem = passwordProblem(password, String(form.get("confirm")));
+    if (problem) return setError(problem);
     setBusy(true);
     const { error } = await createClient().auth.updateUser({ password });
     if (error) {
+      // Accounts with an authenticator must enter a code before changing the password.
+      if (error.code === "insufficient_aal") {
+        startNavigation();
+        return router.replace(`${MFA_VERIFY_PATH}?next=${encodeURIComponent("/account/set-password")}`);
+      }
       setBusy(false);
       return setError(error.message);
     }
@@ -63,7 +70,7 @@ export default function SetPasswordPage() {
             aria-label="Account email"
             className={cn(inputClass, "bg-canvas text-muted")}
           />
-          <input name="password" type="password" placeholder="New password" autoComplete="new-password" className={inputClass} required />
+          <input name="password" type="password" placeholder={`New password (${MIN_PASSWORD_LENGTH}+ characters)`} autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} className={inputClass} required />
           <input name="confirm" type="password" placeholder="Confirm password" autoComplete="new-password" className={inputClass} required />
           {error && <p className="text-xs font-semibold text-bad">{error}</p>}
           <button className={cn(buttonClass.primary, "h-12 w-full text-base")} disabled={busy}>
