@@ -22,6 +22,13 @@ test("existing public routes are unchanged and app pages require login", () => {
   }
 });
 
+test("the client access guide is public at /access only", () => {
+  assert.equal(isPublicPath("/access"), true);
+  for (const p of ["/access/", "/access/x", "/accessx", "/access-admin", "/client-access.html"]) {
+    assert.equal(isPublicPath(p), false, p);
+  }
+});
+
 test("the HR bot API and the fingerprint bridge check their own tokens; the heartbeat needs a login", () => {
   for (const p of ["/api/hr/bot/requests", "/api/hr/bot/requests/123", "/api/hr/bot/day", "/api/hr/bot/month", "/api/hr/punches"]) {
     assert.equal(isPublicPath(p), true, p);
