@@ -69,6 +69,7 @@ Marketing Stream ──SNS──► SQS ──(every 10 min)──► stream_tra
 | `/api/hr/punches` | `ATTENDANCE_TOKEN` bearer | Fingerprint machine bridge |
 | `/dashboard/[brand]/changes` | session (`actions.view`) | Change history: every Amazon Ads change, to log or mark not needed |
 | `/api/cron/change-history` | `CRON_SECRET` bearer | Pulls Amazon Ads change history every 2 hours |
+| `/dashboard/[brand]/funnel` | session (`products`) | Product funnel: each ASIN from search impression to purchase, ads vs organic, biggest leak |
 | `/dashboard/[brand]/inventory` | session (`catalog_inventory`) | Stock & Prime health: FBA stock by region, fast delivery, zip checks |
 | `/settings/seller-central` | session, Admin | Connect Seller Central, link brands, FC regions, sync status |
 | `/api/spapi/authorize` → Amazon → `/api/spapi/login` → `/api/spapi/callback` | session, Admin | Seller Central (SP-API) authorization |
@@ -238,6 +239,17 @@ Setup: `docs/seller-central-setup.md` (SP-API app registration, Vercel env vars,
 - Urgent problems also show on the brand overview's Attention required.
 - **Regions:** Pacific, Mountain, Central, Midwest, Southeast, Northeast (state lists in `src/lib/stock/rules.ts`). A FC's region comes from its airport-code prefix; admins correct unknown FCs in Settings → Seller Central.
 - Rules and tests: `src/lib/stock/rules.ts`, `tests/regional-stock.test.mjs`. Client and sync: `src/lib/spapi/`.
+
+## Product funnel (ads vs organic)
+
+Run `supabase/migrations/0015_product_funnel.sql` once (after 0012). Page: Brand → Products & market → Product funnel.
+
+- **Stages per ASIN:** search impressions → search clicks → sessions → cart adds → units → sales, each split into ads (Sponsored Products) and organic, with the rate between steps and the brand's rate next to it.
+- **Sources:** Sponsored Products advertised-product report (ads, daily, 7-day attribution); Brand Analytics Search Catalog Performance (search impressions, clicks, cart adds, purchases; full Sunday–Saturday weeks only); SP-API Sales & Traffic by child ASIN (`GET_SALES_AND_TRAFFIC_REPORT`, `asinGranularity=CHILD`, one report per day; sessions, page views, units, sales, Buy Box %). Both Seller Central reports use the Brand Analytics role.
+- **Organic = total − Sponsored Products** (estimate): SP impressions also include product-page placements, and Sponsored Brands / Display aren't split by ASIN yet, so their sales count as organic. Ad sessions = SP clicks. Amazon doesn't split cart adds for SP, so cart adds show as a total only.
+- **Biggest leak:** the step furthest below the brand's rate (under 75% of it), among steps with enough volume (`MIN_VOLUME`).
+- **History:** the sync keeps the last 30 days of Sales & Traffic filled, at most 4 new days per brand per run (Amazon's request burst limit), so the first month fills in over about a week after a brand is linked.
+- Without Seller Central the page shows the ads side only. Rules and tests: `src/lib/funnel/rules.ts`, `tests/product-funnel.test.mjs`.
 
 ## Change history (mandatory logging)
 
