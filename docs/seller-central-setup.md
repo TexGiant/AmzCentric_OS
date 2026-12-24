@@ -14,7 +14,7 @@ Registration now happens in the **Solution Provider Portal** (https://solutionpr
    - **Roles**: tick only these three. None is a restricted (PII) role, so the review is the standard one (about 1–2 weeks). Ticking a restricted role (e.g. Direct-to-Consumer Shipping, Tax Invoicing) adds a security audit and a call with Amazon, and the app doesn't need one.
      - **Amazon Fulfillment**: inventory ledger by fulfillment center, reserved inventory.
      - **Inventory and Order Tracking**: Amazon-fulfilled shipments (date, SKU, ship-to state, shipping FC). Without a restricted role Amazon leaves buyer names and addresses out of the report, and the app doesn't store them.
-     - **Brand Analytics**: Search Catalog Performance (search funnel by shipping speed). Needs Brand Registry.
+     - **Brand Analytics**: Search Catalog Performance (search funnel by shipping speed, cart adds) and Sales & Traffic by ASIN (sessions, page views, units, Buy Box %) for the product funnel. Needs Brand Registry.
    - **Use cases**: see the text below.
    - **Security controls**: answer for how the team actually works. What the app itself does is listed below; questions about people and process (MFA on the team's accounts, who has access, incident response, staff training) only you can answer.
    - **Agreement**: read the Acceptable Use Policy and Data Protection Policy, tick the box, **Register**.
@@ -22,7 +22,7 @@ Registration now happens in the **Solution Provider Portal** (https://solutionpr
 
 **Use case text** (adjust freely):
 
-> AmzCentric is an Amazon agency. AmzCentric OS is our internal workspace for the client brands we manage; it is not sold or listed for other companies. Each client authorizes the app from their own Seller Central account. We use read-only reports to show the client's FBA stock by fulfillment center, reserved inventory, Amazon-fulfilled shipments aggregated by ship-to state and fulfillment center, and Brand Analytics search performance by shipping speed. This lets our account managers spot stock that is placed far from demand and protect Prime fast-delivery eligibility. The app makes no changes to the seller account. We do not request or store buyer names, addresses or other personal data.
+> AmzCentric is an Amazon agency. AmzCentric OS is our internal workspace for the client brands we manage; it is not sold or listed for other companies. Each client authorizes the app from their own Seller Central account. We use read-only reports to show the client's FBA stock by fulfillment center, reserved inventory, Amazon-fulfilled shipments aggregated by ship-to state and fulfillment center, Brand Analytics search performance by shipping speed, and sales and traffic by product for a funnel of each product. This lets our account managers spot stock that is placed far from demand and protect Prime fast-delivery eligibility. The app makes no changes to the seller account. We do not request or store buyer names, addresses or other personal data.
 
 **What the app does, for the security answers:**
 - Read-only: it only requests reports (Reports API) and never writes to a seller account.

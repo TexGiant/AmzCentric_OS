@@ -195,6 +195,7 @@ export const BRAND_PAGES: Array<{ path: string; perm: Perm }> = [
   { path: "search-terms", perm: "search_terms" },
   { path: "hourly", perm: "hourly" },
   { path: "products", perm: "products" },
+  { path: "funnel", perm: "products" },
   { path: "inventory", perm: "catalog_inventory" },
   { path: "meetings", perm: "meetings.view" },
   { path: "tasks", perm: "tasks.view" },

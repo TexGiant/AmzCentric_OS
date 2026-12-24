@@ -1,11 +1,12 @@
 import "server-only";
 import { addDays, todayUtc } from "@/lib/dates";
 import { createReport, getReport, getReportDocument, SpApiError, type SpAccount } from "@/lib/spapi/client";
+import { parseSalesTraffic } from "@/lib/funnel/rules";
 import { lastFullWeek, parseLedger, parseReserved, parseSearchCatalog, parseShipments } from "@/lib/stock/rules";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 /*
- * Seller Central report pipeline for Regional stock & Prime health.
+ * Seller Central report pipeline for Regional stock & Prime health and the product funnel.
  *   requestSellerReports(): once a day, queues the reports each linked brand needs.
  *   pollSellerReports(): every 30 minutes, downloads finished reports and stores them.
  * Report types and options follow Amazon's SP-API report reference.
@@ -16,7 +17,17 @@ export const REPORT = {
   reserved: "GET_RESERVED_INVENTORY_DATA",
   shipments: "GET_AMAZON_FULFILLED_SHIPMENTS_DATA_GENERAL",
   searchCatalog: "GET_BRAND_ANALYTICS_SEARCH_CATALOG_PERFORMANCE_REPORT",
+  salesTraffic: "GET_SALES_AND_TRAFFIC_REPORT",
 } as const;
+
+/**
+ * Sales & Traffic history kept filled: the last TRAFFIC_DAYS days, one report per day (the ASIN rows
+ * cover the whole requested window, so a day per report is what gives them a date). Amazon allows a
+ * burst of 15 report requests, so each run asks for at most TRAFFIC_PER_RUN missing days, newest first,
+ * and the history fills in over a few days.
+ */
+export const TRAFFIC_DAYS = 30;
+export const TRAFFIC_PER_RUN = 4;
 
 type Link = { brand_slug: string; marketplace_id: string; account: SpAccount };
 type Job = { id: string; brand_slug: string; report_type: string; data_start: string | null; data_end: string | null; report_id: string | null; status: string };
@@ -54,6 +65,9 @@ export async function requestSellerReports(opts: { brands?: string[]; backfill?:
     want.push({ type: REPORT.reserved, start: today, end: today });
     // Max one month per shipments report, and Amazon allows 12 requests per 8 hours: one 28-day window a day.
     want.push({ type: REPORT.shipments, start: addDays(today, -28), end: yesterday, times: [day(addDays(today, -28)), day(yesterday, true)] });
+    // Sales & Traffic by child ASIN: the ASIN rows cover the whole window, so ask for one day per report.
+    for (const d of Array.from({ length: TRAFFIC_DAYS }, (_, i) => addDays(today, -(i + 1))))
+      want.push({ type: REPORT.salesTraffic, start: d, end: d, options: { dateGranularity: "DAY", asinGranularity: "CHILD" }, times: [day(d), day(d, true)] });
     const weeks = opts.backfill ? 6 : 1;
     let w = lastFullWeek(today);
     for (let i = 0; i < weeks; i++) {
@@ -61,7 +75,9 @@ export async function requestSellerReports(opts: { brands?: string[]; backfill?:
       w = { start: addDays(w.start, -7), end: addDays(w.end, -7) };
     }
 
+    let trafficAsked = 0;
     for (const r of want) {
+      if (r.type === REPORT.salesTraffic && trafficAsked >= TRAFFIC_PER_RUN) continue;
       const { data: existing } = await db
         .from("sp_report_jobs")
         .select("id")
@@ -74,6 +90,7 @@ export async function requestSellerReports(opts: { brands?: string[]; backfill?:
         result.skipped++;
         continue;
       }
+      if (r.type === REPORT.salesTraffic) trafficAsked++;
       try {
         const reportId = await createReport(l.account, {
           reportType: r.type,
@@ -201,10 +218,31 @@ async function storeReport(job: Job, text: string): Promise<number> {
       const weeks = parseSearchCatalog(JSON.parse(text || "{}"));
       await insertChunks(
         "search_catalog_weekly",
-        weeks.map((w) => ({ brand_slug: brand, week_start: w.weekStart, asin: w.asin, impressions: w.impressions, clicks: w.clicks, purchases: w.purchases, sales: w.sales })),
+        weeks.map((w) => ({ brand_slug: brand, week_start: w.weekStart, asin: w.asin, impressions: w.impressions, clicks: w.clicks, cart_adds: w.cartAdds ?? null, purchases: w.purchases, sales: w.sales })),
         "brand_slug,week_start,asin",
       );
       return weeks.length;
+    }
+    case REPORT.salesTraffic: {
+      if (!job.data_start) return 0;
+      const rows = parseSalesTraffic(JSON.parse(text || "{}"), job.data_start);
+      check(await db.from("asin_traffic_daily").delete().eq("brand_slug", brand).eq("date", job.data_start));
+      await insertChunks(
+        "asin_traffic_daily",
+        rows.map((r) => ({
+          brand_slug: brand,
+          date: r.date,
+          asin: r.asin,
+          parent_asin: r.parentAsin,
+          sessions: r.sessions,
+          page_views: r.pageViews,
+          units_ordered: r.units,
+          total_order_items: r.orderItems,
+          ordered_sales: r.sales,
+          buy_box_pct: r.buyBoxPct,
+        })),
+      );
+      return rows.length;
     }
     default:
       return 0;

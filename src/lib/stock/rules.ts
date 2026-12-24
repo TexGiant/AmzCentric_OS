@@ -167,7 +167,16 @@ export function parseShipments(text: string): { rows: ShipmentRow[]; skipped: nu
 }
 
 export type SpeedCounts = { total: number; sameDay: number; oneDay: number; twoDay: number };
-export type SearchWeek = { weekStart: string; asin: string; impressions: SpeedCounts; clicks: SpeedCounts; purchases: SpeedCounts; sales: number };
+export type SearchWeek = {
+  weekStart: string;
+  asin: string;
+  impressions: SpeedCounts;
+  clicks: SpeedCounts;
+  /** Null for weeks stored before migration 0015 added cart adds. */
+  cartAdds?: SpeedCounts | null;
+  purchases: SpeedCounts;
+  sales: number;
+};
 
 /** Search Catalog Performance report (WEEK) JSON. */
 export function parseSearchCatalog(json: unknown): SearchWeek[] {
@@ -179,6 +188,7 @@ export function parseSearchCatalog(json: unknown): SearchWeek[] {
       const r = raw as Record<string, Record<string, unknown> | string | undefined>;
       const imp = (r.impressionData ?? {}) as Record<string, unknown>;
       const clk = (r.clickData ?? {}) as Record<string, unknown>;
+      const cart = (r.cartAddData ?? {}) as Record<string, unknown>;
       const pur = (r.purchaseData ?? {}) as Record<string, unknown>;
       const sales = pur.searchTrafficSales as { amount?: unknown } | undefined;
       return {
@@ -186,6 +196,7 @@ export function parseSearchCatalog(json: unknown): SearchWeek[] {
         asin: String(r.asin ?? ""),
         impressions: { total: n(imp.impressionCount), sameDay: n(imp.sameDayShippingImpressionCount), oneDay: n(imp.oneDayShippingImpressionCount), twoDay: n(imp.twoDayShippingImpressionCount) },
         clicks: { total: n(clk.clickCount), sameDay: n(clk.sameDayShippingClickCount), oneDay: n(clk.oneDayShippingClickCount), twoDay: n(clk.twoDayShippingClickCount) },
+        cartAdds: { total: n(cart.cartAddCount), sameDay: n(cart.sameDayShippingCartAddCount), oneDay: n(cart.oneDayShippingCartAddCount), twoDay: n(cart.twoDayShippingCartAddCount) },
         purchases: { total: n(pur.purchaseCount), sameDay: n(pur.sameDayShippingPurchaseCount), oneDay: n(pur.oneDayShippingPurchaseCount), twoDay: n(pur.twoDayShippingPurchaseCount) },
         sales: n(sales?.amount),
       };
