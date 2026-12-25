@@ -143,7 +143,7 @@ export function TeamChat({ teamId, me, people, initial, tz }: { teamId: string; 
   }
 
   return (
-    <div className="flex h-[calc(100dvh-13rem)] min-h-[440px] flex-col lg:h-[calc(100dvh-11rem)]">
+    <div className="flex h-[calc(100dvh-13rem)] min-h-[440px] flex-col lg:h-[calc(100dvh-11rem-var(--topbar,0px))]">
       <div
         ref={listRef}
         onScroll={(e) => {

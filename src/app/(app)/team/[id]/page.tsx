@@ -81,7 +81,7 @@ export default async function TeamBoardPage({ params }: { params: Promise<{ id: 
       )}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <Card className="min-w-0 self-start overflow-hidden p-0 lg:sticky lg:top-6">
+        <Card className="min-w-0 self-start overflow-hidden p-0 lg:sticky lg:top-[calc(1.5rem+var(--topbar,0px))]">
           {next && schedule && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-canvas px-4 py-3 sm:px-6">
               <Video className="size-4 shrink-0 text-brand-ink" />

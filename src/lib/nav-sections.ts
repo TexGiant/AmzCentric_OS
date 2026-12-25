@@ -6,6 +6,9 @@ export type NavSections = {
   closedHere: string | null;
 };
 
+/** "1" when the person keeps the menu beside the page on wide screens; otherwise it sits behind ☰. */
+export const MENU_DOCKED_COOKIE = "amz_menu_docked";
+
 const NAV_PINNED_KEY = "nav-open-sections";
 
 export function isSectionOpen(s: NavSections, label: string, active: boolean): boolean {
