@@ -1,5 +1,6 @@
-import { ArrowUpRight, CheckCircle2 } from "lucide-react";
+import { ArrowRight, CheckCircle2 } from "lucide-react";
 import { HoverCard } from "@/components/hover-card";
+import { OpenOnClick, ProductImage, ProductName } from "@/components/product-id";
 import { Card, CardHeader, Empty, Kpi, PageHeader, Pill } from "@/components/ui";
 import { RangePicker } from "@/components/date-range";
 import { DataTable } from "@/components/data-table";
@@ -61,10 +62,13 @@ export default async function FunnelPage({ params, searchParams }: { params: Bra
             <ul className="divide-y divide-line">
               {attention.slice(0, 4).map((p) => (
                 <li key={p.asin}>
-                  <a href={hrefOf(p.asin)} target="_blank" rel="noopener" className="group block px-6 py-3.5 transition-colors hover:bg-canvas">
-                    <span className="flex items-center justify-between gap-3">
-                      <span className="truncate font-bold text-ink group-hover:underline group-hover:underline-offset-[3px]">{p.name}</span>
-                      <ArrowUpRight className="size-4 shrink-0 text-faint group-hover:text-brand-ink" aria-hidden />
+                  <OpenOnClick href={hrefOf(p.asin)} className="block px-6 py-3.5 transition-colors hover:bg-canvas">
+                    <span className="flex items-center gap-3">
+                      <ProductImage p={p.label} className="size-10" />
+                      <ProductName p={p.label} className="flex-1" />
+                      <a href={hrefOf(p.asin)} target="_blank" rel="noopener" aria-label={`Open the funnel for ${p.name} in a new tab`} className="rounded-full p-1.5 text-muted hover:text-brand-ink">
+                        <ArrowRight className="size-4" />
+                      </a>
                     </span>
                     <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted">
                       <Pill tone="bad">{STEP_PROBLEM[p.leak!.step].title}</Pill>
@@ -73,8 +77,7 @@ export default async function FunnelPage({ params, searchParams }: { params: Bra
                       </span>
                     </span>
                     {p.upside?.sales != null && <span className="mt-1.5 block text-xs font-semibold text-ink-2">Could add about {money(p.upside.sales, 0)} in sales</span>}
-                    <span className="sr-only">Opens in a new tab</span>
-                  </a>
+                  </OpenOnClick>
                 </li>
               ))}
             </ul>
@@ -161,6 +164,8 @@ function explorerRow(p: ProductFunnel, brand: Funnel, href: string, ctx: TipCont
   return {
     asin: p.asin,
     name: p.name,
+    sku: p.label.sku,
+    label: p.label,
     href,
     journey: p.journey,
     leak: p.leak,
@@ -187,12 +192,14 @@ function FunnelTable({ products, hrefOf, exportName, search, traffic }: { produc
   const stage = (f: Funnel, key: Funnel["stages"][number]["key"]) => f.stages.find((s) => s.key === key)!;
   return (
     <DataTable
-      searchKeys={["asin", "name"]}
+      searchKeys={["asin", "name", "sku"]}
       exportName={exportName}
       defaultSort={{ key: "sales", dir: "desc" }}
       columns={[
-        { key: "name", label: "Product", hrefKey: "href", nowrap: true },
-        { key: "asin", label: "ASIN", nowrap: true },
+        { key: "name", label: "Product", hrefKey: "amazon", width: "320px" },
+        { key: "asin", label: "ASIN", hrefKey: "amazon", nowrap: true },
+        { key: "sku", label: "SKU", nowrap: true },
+        { key: "open", label: "Funnel", hrefKey: "href", nowrap: true, noExport: true },
         ...(search
           ? [
               { key: "impressions", label: "Search impr.", format: "int" as const },
@@ -219,8 +226,11 @@ function FunnelTable({ products, hrefOf, exportName, search, traffic }: { produc
         { key: "sales", label: traffic ? "Total sales" : "Ad sales", format: "money" },
         { key: "leak", label: "Weakest step", badge: Object.fromEntries(Object.values(STEP_PROBLEM).map((p) => [p.title, "bad"])), nowrap: true },
       ]}
-      rows={products.map(({ asin, name, funnel: f, input, leak, sales }) => ({
+      rows={products.map(({ asin, name, label, funnel: f, input, leak, sales }) => ({
         name,
+        amazon: label.amazon,
+        sku: label.sku ?? (name === asin ? null : name),
+        open: "Open",
         href: hrefOf(asin),
         asin,
         impressions: stage(f, "impressions").total,

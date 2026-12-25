@@ -7,6 +7,8 @@ import { RangePicker } from "@/components/date-range";
 import { AdsOrganicBar, FunnelChart, FunnelLegend, RateVsBrand, brandRateOf, stepPct } from "@/components/funnel-chart";
 import { FunnelMethod, SellerDataNotice } from "@/components/funnel-notes";
 import { HoverCard } from "@/components/hover-card";
+import { ProductImage } from "@/components/product-id";
+import { isAsin } from "@/lib/products/rules";
 import { Card, CardHeader, Empty, Kpi, PageHeader, Pill, buttonClass, cn } from "@/components/ui";
 import { rangeParams } from "@/lib/dates";
 import { int, money, pct } from "@/lib/format";
@@ -22,7 +24,7 @@ type Props = { params: Promise<{ brand: string; asin: string }>; searchParams: S
 /** Checks access and loads once, shared by the tab title and the page. */
 const load = cache(async (slug: string, asin: string, preset?: string, from?: string, to?: string) => {
   const brand = await getBrandOr404(slug, "products");
-  if (!/^[A-Z0-9]{10}$/.test(asin)) notFound();
+  if (!isAsin(asin)) notFound();
   const range = await brandRange(slug, preset, 30, { from, to });
   const d = await loadFunnel(slug, range.from, range.to);
   return { brand, range, d, product: d.products.find((p) => p.asin === asin) ?? null };
@@ -38,8 +40,6 @@ export async function generateMetadata(props: Props) {
   const { asin, product } = await loadFrom(props);
   return { title: `${product?.name ?? asin} funnel` };
 }
-
-const AMAZON: Record<string, string> = { US: "com", CA: "ca", MX: "com.mx", UK: "co.uk", GB: "co.uk", DE: "de", FR: "fr", IT: "it", ES: "es", AU: "com.au", JP: "co.jp", IN: "in", AE: "ae" };
 
 export default async function ProductFunnelPage(props: Props) {
   const { slug, asin, brand, range, d, product: p } = await loadFrom(props);
@@ -69,7 +69,7 @@ export default async function ProductFunnelPage(props: Props) {
   const ctx = tipContext(d, before, p);
   const prev = ctx.prev?.input.ads ?? ZERO_ADS;
   const acos = (a: typeof ads) => (a.sales > 0 ? a.cost / a.sales : null);
-  const site = AMAZON[brand.countries.includes("US") ? "US" : (brand.countries[0] ?? "")];
+  const amazon = p.label.amazon;
 
   return (
     <>
@@ -77,11 +77,13 @@ export default async function ProductFunnelPage(props: Props) {
       <PageHeader
         eyebrow="Product funnel"
         title={p.name}
-        subtitle={`${brand.name}${p.name === asin ? "" : ` · ${asin}`} · ${rangeLabel(range)}`}
+        titleHref={amazon ?? undefined}
+        image={<ProductImage p={p.label} className="size-16" />}
+        subtitle={`${brand.name}${p.name === asin ? "" : ` · ${asin}`}${p.label.sku ? ` · SKU ${p.label.sku}` : ""} · ${rangeLabel(range)}`}
         right={
           <>
-            {site && (
-              <a href={`https://www.amazon.${site}/dp/${asin}`} target="_blank" rel="noopener noreferrer" className={cn(buttonClass.secondary, "h-9 px-4 text-xs")}>
+            {amazon && (
+              <a href={amazon} target="_blank" rel="noopener noreferrer" className={cn(buttonClass.secondary, "h-9 px-4 text-xs")}>
                 View on Amazon <ExternalLink />
               </a>
             )}

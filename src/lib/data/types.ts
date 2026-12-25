@@ -1,4 +1,5 @@
 import type { Totals } from "@/lib/metrics";
+import type { ProductInfo } from "@/lib/products/rules";
 import type { HourSales, SalesStatus } from "@/lib/sales/rules";
 
 export type Brand = { slug: string; name: string; profileCount: number; countries: string[] };
@@ -71,6 +72,8 @@ export interface DataSource {
   campaigns(brand: string, from: string, to: string): Promise<CampaignRow[]>;
   searchTerms(brand: string, from: string, to: string): Promise<SearchTermRow[]>;
   products(brand: string, from: string, to: string): Promise<ProductRow[]>;
+  /** Titles and pictures, one row per ASIN and marketplace. Empty until the first lookup. */
+  productInfo(brand: string): Promise<ProductInfo[]>;
   /** Total sales by product, for products read from Seller Central for the whole period. */
   productSales(brand: string, from: string, to: string): Promise<ProductSales[]>;
   hourly(brand: string, day: string): Promise<HourPoint[]>;

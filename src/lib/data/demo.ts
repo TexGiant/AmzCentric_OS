@@ -256,6 +256,18 @@ export const demoSource: DataSource = {
     }));
   },
 
+  async productInfo(slug) {
+    const b = brandBySlug(slug);
+    if (!b) return [];
+    // Long titles, like real listings. The last product has none, to show the fallback to its SKU.
+    return b.products.map((p, i) => ({
+      asin: p.asin,
+      title: i === b.products.length - 1 ? null : `${b.name} ${p.name} – ${p.terms.slice(0, 3).map((t) => t.replace(/\b[a-z]/g, (c) => c.toUpperCase())).join(", ")}`,
+      imageUrl: null,
+      country: b.countries[0],
+    }));
+  },
+
   // The brand's total split over its products, some leaning on ads more than others.
   async productSales(slug, from, to) {
     const b = brandBySlug(slug);

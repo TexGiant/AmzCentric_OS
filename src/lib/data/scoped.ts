@@ -38,6 +38,10 @@ export function scopedSource(ds: DataSource, getAccess: () => Promise<Access | n
       await guard(brand);
       return ds.products(brand, from, to);
     },
+    async productInfo(brand) {
+      await guard(brand);
+      return ds.productInfo(brand);
+    },
     async productSales(brand, from, to) {
       await guard(brand);
       return ds.productSales(brand, from, to);

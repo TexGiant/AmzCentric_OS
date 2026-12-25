@@ -66,20 +66,37 @@ export function Eyebrow({ children, className, onDark }: { children: React.React
 export function PageHeader({
   eyebrow,
   title,
+  titleHref,
+  image,
   subtitle,
   right,
 }: {
   eyebrow?: string;
   title: string;
+  /** An outside page the title links to, in a new tab. */
+  titleHref?: string;
+  image?: React.ReactNode;
   subtitle?: string;
   right?: React.ReactNode;
 }) {
   return (
     <header className="mb-7 flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
-      <div className="min-w-0">
-        {eyebrow && <Eyebrow>{eyebrow}</Eyebrow>}
-        <h1 className="mt-2 font-display text-[26px] leading-[1.15] font-semibold tracking-[-0.01em] text-ink sm:text-[30px]">{title}</h1>
-        {subtitle && <p className="mt-1.5 text-sm text-muted">{subtitle}</p>}
+      <div className={cn("min-w-0", image != null && "flex max-w-3xl items-start gap-4")}>
+        {image}
+        <div className="min-w-0">
+          {eyebrow && <Eyebrow>{eyebrow}</Eyebrow>}
+          {/* A product's title can run to 200 characters, so it gets a smaller size. */}
+          <h1 className={cn("mt-2 font-display leading-[1.15] font-semibold tracking-[-0.01em] text-ink", title.length > 60 ? "text-xl sm:text-[22px]" : "text-[26px] sm:text-[30px]")}>
+            {titleHref ? (
+              <a href={titleHref} target="_blank" rel="noopener noreferrer" className="hover:underline hover:underline-offset-4">
+                {title}
+              </a>
+            ) : (
+              title
+            )}
+          </h1>
+          {subtitle && <p className="mt-1.5 text-sm text-muted">{subtitle}</p>}
+        </div>
       </div>
       {right && <div className="flex flex-wrap items-center gap-2">{right}</div>}
     </header>
