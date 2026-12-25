@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useId, useState, useTransition } from "react";
 import { Loader2 } from "lucide-react";
 import { LinkSpinner } from "@/components/link-pending";
 import { startNavigation } from "@/components/nav-progress";
@@ -13,6 +13,7 @@ import {
   CalendarCheck,
   CalendarCog,
   Boxes,
+  ChevronDown,
   Clock,
   Database,
   GitCompareArrows,
@@ -40,6 +41,7 @@ import {
   X,
 } from "lucide-react";
 import { Avatar, cn, Logo, selectClass } from "@/components/ui";
+import { isSectionOpen, loadPinned, savePinned, toggleSection, type NavSections } from "@/lib/nav-sections";
 import type { AccessSummary, Perm } from "@/lib/rbac";
 
 type Brand = { slug: string; name: string; countries: string[] };
@@ -73,7 +75,14 @@ export function Sidebar({
   const [open, setOpen] = useState(false);
   const [switching, startSwitch] = useTransition();
   const [pendingBrand, setPendingBrand] = useState<string | null>(null);
-  useEffect(() => setOpen(false), [pathname]);
+  const [sections, setSections] = useState<NavSections>({ pinned: [], closedHere: null });
+  useEffect(() => {
+    setOpen(false);
+    // Moving to another page always shows where you are, even if you had closed that section.
+    setSections((s) => (s.closedHere ? { ...s, closedHere: null } : s));
+  }, [pathname]);
+  // Read after mount: the server doesn't know what this browser has open.
+  useEffect(() => setSections((s) => ({ ...s, pinned: loadPinned() })), []);
 
   const match = pathname.match(/^\/dashboard\/([^/]+)/);
   const current = brands.find((b) => b.slug === match?.[1]) ?? null;
@@ -136,6 +145,20 @@ export function Sidebar({
 
   const isActive = (href: string, exact?: boolean) => (exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`));
 
+  const sectionProps = (label: string, items: Item[]) => {
+    const active = items.some((i) => isActive(i.href, i.exact));
+    return {
+      label,
+      active,
+      open: isSectionOpen(sections, label, active),
+      onToggle: () => {
+        const next = toggleSection(sections, label, active);
+        setSections(next);
+        savePinned(next.pinned);
+      },
+    };
+  };
+
   const nav = (
     <div className="flex h-full flex-col">
       <div className="relative px-5 pt-6 pb-5">
@@ -184,8 +207,8 @@ export function Sidebar({
         </label>
       </div>
 
-      <nav className="mt-5 flex-1 space-y-5 overflow-y-auto px-4 pb-6">
-        <div>
+      <nav className="mt-5 flex-1 space-y-1 overflow-y-auto px-4 pb-6">
+        <div className="mb-3">
           <NavItem href="/dashboard" label="All Brands" icon={BarChart3} active={pathname === "/dashboard"} />
           {perms.has("tasks.view") && <NavItem href="/tasks" label="My Tasks" icon={ListTodo} active={pathname === "/tasks" || pathname.startsWith("/tasks/")} />}
           {perms.has("tasks.view") && <NavItem href="/team" label="Team board" icon={MessagesSquare} active={pathname === "/team" || pathname.startsWith("/team/")} />}
@@ -196,13 +219,13 @@ export function Sidebar({
           <p className="rounded-lg bg-surface px-3 py-2.5 text-xs text-muted">No brands assigned to you yet. Ask an admin to add you to a brand.</p>
         )}
         {groups.map((g) => (
-          <Section key={g.label} label={g.label}>
+          <Section key={g.label} {...sectionProps(g.label, g.items)}>
             {g.items.map((i) => (
               <NavItem key={i.href} {...i} active={isActive(i.href, i.exact)} />
             ))}
           </Section>
         ))}
-        <Section label="Settings">
+        <Section {...sectionProps("Settings", settings)}>
           {settings.map((i) => (
             <NavItem key={i.href} {...i} active={isActive(i.href)} />
           ))}
@@ -282,11 +305,39 @@ export function Sidebar({
   );
 }
 
-function Section({ label, children }: { label: string; children: React.ReactNode }) {
+function Section({
+  label,
+  active,
+  open,
+  onToggle,
+  children,
+}: {
+  label: string;
+  /** The current page is in this section. */
+  active: boolean;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  const id = useId();
   return (
-    <div className="flex flex-col gap-0.5">
-      <div className="px-3 pb-2 text-[11px] font-bold tracking-[0.14em] text-faint uppercase">{label}</div>
-      {children}
+    <div>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        aria-controls={id}
+        className={cn(
+          "flex h-10 w-full items-center justify-between rounded-lg px-3 text-[11px] font-bold tracking-[0.14em] uppercase transition-colors hover:bg-surface hover:text-ink",
+          active && !open ? "bg-brand-soft text-brand-ink" : "text-muted",
+        )}
+      >
+        {label}
+        <ChevronDown className={cn("size-4 shrink-0 transition-transform", open && "rotate-180")} strokeWidth={STROKE} />
+      </button>
+      <div id={id} hidden={!open} className="space-y-0.5 pb-2">
+        {children}
+      </div>
     </div>
   );
 }
