@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { Card, CardHeader, Kpi, PageHeader, Segmented } from "@/components/ui";
 import { DataTable } from "@/components/data-table";
+import { SalesNote } from "@/components/sales-notes";
 import { MOVER_TOTALS } from "@/lib/table-totals";
 import { data, ACTION_CATEGORIES } from "@/lib/data";
 import { shortDate } from "@/lib/dates";
 import { money, pct } from "@/lib/format";
 import { acos, change, cpc, ctr, cvr, sum, type Totals } from "@/lib/metrics";
 import { salesDriver } from "@/lib/insights";
+import { organicSales } from "@/lib/sales/view";
 import { brandRange, getBrandOr404, param, type BrandParams, type SearchParams } from "@/lib/page";
 
 const ZERO: Totals = { impressions: 0, clicks: 0, cost: 0, sales: 0, orders: 0, units: 0 };
@@ -20,13 +22,18 @@ export default async function WhatChangedPage({ params, searchParams }: { params
   const range = await brandRange(slug, String(days), 7);
 
   const ds = data();
-  const [cNow, cPrev, pNow, pPrev, actions] = await Promise.all([
+  const [cNow, cPrev, pNow, pPrev, actions, daily, status] = await Promise.all([
     ds.campaigns(slug, range.from, range.to),
     ds.campaigns(slug, range.prevFrom, range.prevTo),
     ds.products(slug, range.from, range.to),
     ds.products(slug, range.prevFrom, range.prevTo),
     ds.actions(slug, 200),
+    ds.brandDaily(slug, range.prevFrom, range.to),
+    ds.brandStatus(slug),
   ]);
+  // The whole brand, to see whether ads or organic moved; campaigns and products below are ads only.
+  const all = sum(daily.filter((d) => d.date >= range.from));
+  const allPrev = sum(daily.filter((d) => d.date < range.from));
   const now = sum(cNow);
   const prev = sum(cPrev);
   const windowActions = actions.filter((a) => a.actionDate >= range.prevFrom && a.actionDate <= range.to);
@@ -94,7 +101,9 @@ export default async function WhatChangedPage({ params, searchParams }: { params
           />
         }
       />
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Kpi size="sm" label="Total sales" value={money(all.totalSales)} delta={change(all.totalSales, allPrev.totalSales)} />
+        <Kpi size="sm" label="Organic sales" value={money(organicSales(all))} delta={change(organicSales(all), organicSales(allPrev))} />
         <Kpi size="sm" label="Ad sales" value={money(now.sales)} delta={change(now.sales, prev.sales)} />
         <Kpi size="sm" label="Spend" value={money(now.cost)} delta={change(now.cost, prev.cost)} invert />
         <Kpi size="sm" label="ACOS" value={pct(acos(now))} delta={change(acos(now), acos(prev))} invert />
@@ -103,14 +112,16 @@ export default async function WhatChangedPage({ params, searchParams }: { params
         <Kpi size="sm" label="CVR" value={pct(cvr(now))} delta={change(cvr(now), cvr(prev))} sub={`CTR ${pct(ctr(now), 2)}`} />
       </div>
 
+      <SalesNote status={status.sales} />
+
       <div className="mt-4 grid gap-3 md:grid-cols-2">
         <Card className="px-6 py-5">
-          <div className="text-sm font-semibold text-muted">Gained</div>
+          <div className="text-sm font-semibold text-muted">Ad sales gained</div>
           <div className="mt-2 font-display text-[26px] leading-none font-bold text-good tabular">+{money(up)}</div>
           <div className="mt-2 text-xs text-muted">from {movers.filter((m) => m.salesChange > 0).length} campaigns that grew</div>
         </Card>
         <Card className="px-6 py-5">
-          <div className="text-sm font-semibold text-muted">Lost</div>
+          <div className="text-sm font-semibold text-muted">Ad sales lost</div>
           <div className="mt-2 font-display text-[26px] leading-none font-bold text-bad tabular">{money(down)}</div>
           <div className="mt-2 text-xs text-muted">from {movers.filter((m) => m.salesChange < 0).length} campaigns that shrank</div>
         </Card>
@@ -126,8 +137,8 @@ export default async function WhatChangedPage({ params, searchParams }: { params
           searchKeys={["name"]}
           columns={[
             { key: "name", label: "Campaign", width: "30%" },
-            { key: "salesPrev", label: "Sales before", format: "money" },
-            { key: "salesNow", label: "Sales now", format: "money" },
+            { key: "salesPrev", label: "Ad sales before", format: "money" },
+            { key: "salesNow", label: "Ad sales now", format: "money" },
             { key: "salesChange", label: "Change", format: "money" },
             { key: "salesDelta", label: "Δ %", format: "delta", tone: "up" },
             { key: "acosNow", label: "ACOS", format: "pct" },

@@ -108,8 +108,8 @@ async function brandContext(ds: DataSource, slug: string): Promise<string> {
       const dim = daysInMonth(through);
       const parts = [];
       // Same basis as the Goals page: total sales when SP-API provides them, else ad sales.
-      const hasTotal = month.some((d) => d.totalSales != null);
-      const mtdSales = hasTotal ? (m.totalSales ?? 0) : m.sales;
+      const hasTotal = m.totalSales != null;
+      const mtdSales = m.totalSales ?? m.sales;
       if (goal.salesTarget)
         parts.push(
           `${hasTotal ? "total" : "ad"} sales target $${goal.salesTarget} (month to date $${mtdSales.toFixed(2)}, ${((mtdSales / goal.salesTarget) * 100).toFixed(0)}% of target with ${((day / dim) * 100).toFixed(0)}% of the month gone)`,

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Card, CardHeader, Kpi, PageHeader, Progress, buttonClass, cn } from "@/components/ui";
 import { Legend, PaceChart } from "@/components/charts";
+import { SalesNote, SalesSplit } from "@/components/sales-notes";
 import { GoalForm } from "@/components/forms";
 import { can } from "@/lib/rbac";
 import { data } from "@/lib/data";
@@ -20,7 +21,8 @@ export default async function GoalsPage({ params, searchParams }: { params: Bran
   const sp = await searchParams;
   const brand = await getBrandOr404(slug, "goals.view");
   // Last day with report data, in the marketplace timezone.
-  const yesterday = (await brandClock(slug)).through;
+  const clock = await brandClock(slug);
+  const yesterday = clock.through;
   const current = monthStart(yesterday);
   const requested = param(sp, "month");
   const month = requested && /^\d{4}-\d{2}-01$/.test(requested) && requested <= current ? requested : current;
@@ -31,9 +33,10 @@ export default async function GoalsPage({ params, searchParams }: { params: Bran
 
   const ds = data();
   const [goal, daily] = await Promise.all([ds.goal(slug, month), ds.brandDaily(slug, month, through)]);
-  const hasTotal = daily.some((d) => d.totalSales != null);
-  const salesOf = (d: { sales: number; totalSales?: number | null }) => (hasTotal ? (d.totalSales ?? 0) : d.sales);
   const mtd = sum(daily);
+  // Total sales once every day has them; part of the month would read as behind target.
+  const hasTotal = mtd.totalSales != null;
+  const salesOf = (d: { sales: number; totalSales?: number | null }) => (hasTotal ? (d.totalSales ?? 0) : d.sales);
   const mtdSales = hasTotal ? (mtd.totalSales ?? 0) : mtd.sales;
   const projected = elapsed ? (mtdSales / elapsed) * dim : 0;
   const projectedSpend = elapsed ? (mtd.cost / elapsed) * dim : 0;
@@ -61,7 +64,7 @@ export default async function GoalsPage({ params, searchParams }: { params: Bran
       <PageHeader
         eyebrow="Goals"
         title={`${monthLabel} goals`}
-        subtitle={`${brand.name} · ${elapsed} of ${dim} days · ${hasTotal ? "total sales" : "ad sales (total sales arrive with SP-API)"}`}
+        subtitle={`${brand.name} · ${elapsed} of ${dim} days · ${hasTotal ? "total sales" : "ad sales (total sales aren't available)"}`}
         right={
           <div className="flex gap-1">
             <Link href={`/dashboard/${slug}/goals?month=${shiftMonth(month, -1)}`} className={cn(buttonClass.secondary, buttonClass.small)}>
@@ -77,9 +80,18 @@ export default async function GoalsPage({ params, searchParams }: { params: Bran
       />
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Kpi
-          label="Sales month-to-date"
+          label={hasTotal ? "Total sales month-to-date" : "Ad sales month-to-date"}
           value={money(mtdSales)}
-          sub={goal?.salesTarget ? `Target ${money(goal.salesTarget)}` : "No target set"}
+          sub={
+            <>
+              {goal?.salesTarget ? `Target ${money(goal.salesTarget)}` : "No target set"}
+              {hasTotal && (
+                <span className="mt-1 block">
+                  <SalesSplit t={mtd} headline="total" />
+                </span>
+              )}
+            </>
+          }
         />
         <Kpi label="Projected month end" value={money(projected)} sub={goal?.salesTarget ? `${pct(projected / goal.salesTarget, 0)} of target` : undefined} />
         <Kpi
@@ -90,6 +102,8 @@ export default async function GoalsPage({ params, searchParams }: { params: Bran
         <Kpi label="ACOS" value={pct(acos(mtd))} sub={goal?.acosTarget ? `Target ${pct(goal.acosTarget)}` : "No target set"} />
       </div>
 
+      <SalesNote status={hasTotal ? { ready: true, note: null } : clock.status.sales} />
+
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <PaceBar label="Sales pacing" value={salesPace} goodAbove />
         <PaceBar label="Spend pacing" value={spendPace} />
@@ -97,7 +111,7 @@ export default async function GoalsPage({ params, searchParams }: { params: Bran
 
       <Card className="mt-4">
         <CardHeader
-          title="Cumulative sales vs target"
+          title={`Cumulative ${hasTotal ? "total" : "ad"} sales vs target`}
           right={
             <Legend
               items={[
