@@ -2,7 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { data, type ProductRow } from "@/lib/data";
 import { addDays, chunkRange } from "@/lib/dates";
-import { sum, type Totals } from "@/lib/metrics";
+import { sum } from "@/lib/metrics";
 import {
   ZERO_ADS,
   addAds,
@@ -21,6 +21,7 @@ import {
   type Journey,
   type Leak,
 } from "@/lib/funnel/rules";
+import type { TipContext } from "@/lib/funnel/tips";
 import { funnelData } from "@/lib/funnel/store";
 
 /** Everything the funnel pages show for one brand and range (callers check access to the brand first). */
@@ -103,18 +104,29 @@ export const loadFunnel = cache(async (slug: string, from: string, to: string) =
     hasSearch: weekStarts.length > 0,
     weekFrom,
     weekTo,
+    weekCount: weekStarts.length,
   };
 });
 
 export type FunnelPageData = Awaited<ReturnType<typeof loadFunnel>>;
 
-/** Sponsored Products totals for the prior period: the whole brand, or one product. */
-export async function priorAds(slug: string, from: string, to: string, asin?: string): Promise<Totals> {
-  const rows = await data().products(slug, from, to);
-  return sum(asin ? rows.filter((r) => r.asin === asin) : rows);
+/** What a product's hover details compare with: the same product before, and the brand. */
+export function tipContext(now: FunnelPageData, before: FunnelPageData, p: ProductFunnel): TipContext {
+  const prev = before.products.find((x) => x.asin === p.asin) ?? null;
+  return { input: p.input, journey: p.journey, prev, prevScale: before.weekCount ? now.weekCount / before.weekCount : 1, brand: { input: now.brandInput, journey: now.brandJourney } };
 }
 
-export type RatePoint = { date: string; to: string; ctr: number | null; brandCtr: number | null; cvr: number | null; brandCvr: number | null };
+export function brandTipContext(now: FunnelPageData, before: FunnelPageData): TipContext {
+  return {
+    input: now.brandInput,
+    journey: now.brandJourney,
+    prev: before.products.length ? { input: before.brandInput, journey: before.brandJourney } : null,
+    prevScale: before.weekCount ? now.weekCount / before.weekCount : 1,
+    brand: null,
+  };
+}
+
+export type RatePoint = { date: string; to: string; ctr: number | null; brandCtr: number | null; cvr: number | null; brandCvr: number | null; impressions: number; clicks: number; units: number };
 
 /** Ad click rate and conversion over time for one product next to the brand, in at most 10 equal slices. */
 export async function adRateTrend(slug: string, asin: string, from: string, to: string, days: number): Promise<RatePoint[]> {
@@ -132,6 +144,9 @@ export async function adRateTrend(slug: string, asin: string, from: string, to: 
         brandCtr: div(brand.clicks, brand.impressions),
         cvr: div(own.units, own.clicks),
         brandCvr: div(brand.units, brand.clicks),
+        impressions: own.impressions,
+        clicks: own.clicks,
+        units: own.units,
       };
     }),
   );

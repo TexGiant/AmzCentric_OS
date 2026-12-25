@@ -6,12 +6,14 @@ import { RateTrendChart } from "@/components/charts";
 import { RangePicker } from "@/components/date-range";
 import { AdsOrganicBar, FunnelChart, FunnelLegend, RateVsBrand, brandRateOf, stepPct } from "@/components/funnel-chart";
 import { FunnelMethod, SellerDataNotice } from "@/components/funnel-notes";
+import { HoverCard } from "@/components/hover-card";
 import { Card, CardHeader, Empty, Kpi, PageHeader, Pill, buttonClass, cn } from "@/components/ui";
 import { rangeParams } from "@/lib/dates";
 import { int, money, pct } from "@/lib/format";
-import { adRateTrend, loadFunnel, priorAds, type ProductFunnel } from "@/lib/funnel/load";
-import { MIN_VOLUME, STEP_LABELS, STEP_PROBLEM, type Funnel } from "@/lib/funnel/rules";
-import { acos, change } from "@/lib/metrics";
+import { adRateTrend, loadFunnel, tipContext, type ProductFunnel } from "@/lib/funnel/load";
+import { MIN_VOLUME, STEP_LABELS, STEP_PROBLEM, ZERO_ADS, type Funnel } from "@/lib/funnel/rules";
+import { splitTip, stepTip, type TipContext } from "@/lib/funnel/tips";
+import { change } from "@/lib/metrics";
 import { brandRange, customParams, getBrandOr404, param, rangeLabel, type SearchParams } from "@/lib/page";
 import { can } from "@/lib/rbac";
 
@@ -62,8 +64,11 @@ export default async function ProductFunnelPage(props: Props) {
       </>
     );
 
-  const [prev, trend] = await Promise.all([priorAds(slug, range.prevFrom, range.prevTo, asin), adRateTrend(slug, asin, range.from, range.to, range.days)]);
+  const [before, trend] = await Promise.all([loadFunnel(slug, range.prevFrom, range.prevTo), adRateTrend(slug, asin, range.from, range.to, range.days)]);
   const ads = p.input.ads;
+  const ctx = tipContext(d, before, p);
+  const prev = ctx.prev?.input.ads ?? ZERO_ADS;
+  const acos = (a: typeof ads) => (a.sales > 0 ? a.cost / a.sales : null);
   const site = AMAZON[brand.countries.includes("US") ? "US" : (brand.countries[0] ?? "")];
 
   return (
@@ -94,7 +99,7 @@ export default async function ProductFunnelPage(props: Props) {
           right={<FunnelLegend journey={p.journey} />}
         />
         <div className="px-6 py-6">
-          <FunnelChart journey={p.journey} brand={d.brandFunnel} leak={p.leak} />
+          <FunnelChart ctx={ctx} brand={d.brandFunnel} leak={p.leak} />
         </div>
       </Card>
 
@@ -102,11 +107,11 @@ export default async function ProductFunnelPage(props: Props) {
         <Kpi size="sm" label="Ad sales" value={money(ads.sales)} delta={change(ads.sales, prev.sales)} />
         <Kpi size="sm" label="Units from ads" value={int(ads.units)} delta={change(ads.units, prev.units)} />
         <Kpi size="sm" label="Ad spend" value={money(ads.cost)} delta={change(ads.cost, prev.cost)} invert />
-        <Kpi size="sm" label="ACOS" value={pct(ads.sales > 0 ? ads.cost / ads.sales : null)} delta={change(ads.sales > 0 ? ads.cost / ads.sales : null, acos(prev))} invert />
+        <Kpi size="sm" label="ACOS" value={pct(acos(ads))} delta={change(acos(ads), acos(prev))} invert />
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <StepsVsBrand p={p} brand={d.brandFunnel} />
+        <StepsVsBrand p={p} brand={d.brandFunnel} ctx={ctx} />
         <AdsVsOrganic p={p} />
       </div>
 
@@ -114,13 +119,13 @@ export default async function ProductFunnelPage(props: Props) {
         <Card>
           <CardHeader title="Ad click rate over time" sub="Ad impressions that turn into clicks" />
           <div className="px-4 py-4">
-            <RateTrendChart data={trend.map((t) => ({ date: t.date, to: t.to, product: t.ctr, brand: t.brandCtr }))} digits={2} />
+            <RateTrendChart data={trend.map((t) => ({ date: t.date, to: t.to, product: t.ctr, brand: t.brandCtr, detail: `${int(t.clicks)} clicks from ${int(t.impressions)} impressions` }))} digits={2} />
           </div>
         </Card>
         <Card>
           <CardHeader title="Ad conversion over time" sub="Units sold per ad click" />
           <div className="px-4 py-4">
-            <RateTrendChart data={trend.map((t) => ({ date: t.date, to: t.to, product: t.cvr, brand: t.brandCvr }))} digits={1} />
+            <RateTrendChart data={trend.map((t) => ({ date: t.date, to: t.to, product: t.cvr, brand: t.brandCvr, detail: `${int(t.units)} units from ${int(t.clicks)} clicks` }))} digits={1} />
           </div>
         </Card>
       </div>
@@ -164,26 +169,28 @@ function Verdict({ p }: { p: ProductFunnel }) {
   );
 }
 
-function StepsVsBrand({ p, brand }: { p: ProductFunnel; brand: Funnel }) {
+function StepsVsBrand({ p, brand, ctx }: { p: ProductFunnel; brand: Funnel; ctx: TipContext }) {
   const steps = p.funnel.steps.filter((s) => s.rate != null);
   return (
     <Card>
       <CardHeader title="Each step vs the brand" sub="The dark line is the brand's average" />
       {steps.length ? (
-        <ul className="space-y-5 px-6 py-5">
+        <ul className="space-y-1 px-4 py-3">
           {steps.map((s) => {
             const avg = brandRateOf(brand, s.key);
             return (
               <li key={s.key}>
-                <div className="mb-2.5 flex items-baseline justify-between gap-3 text-sm">
+                <HoverCard tip={stepTip(ctx, s.key)} interactive label={`${STEP_LABELS[s.key]} details`} className="px-2 py-2 transition-colors hover:bg-canvas">
+                <span className="mb-2.5 flex items-baseline justify-between gap-3 text-sm">
                   <span className="font-semibold text-ink-2">{STEP_LABELS[s.key]}</span>
                   <span className="text-right whitespace-nowrap">
                     <span className="font-bold text-ink tabular">{stepPct(s.key, s.rate)}</span>
                     <span className="ml-2 text-xs text-muted tabular">brand {stepPct(s.key, avg)}</span>
                   </span>
-                </div>
+                </span>
                 <RateVsBrand rate={s.rate} brand={avg} weak={p.leak?.step === s.key} />
-                {s.volume < MIN_VOLUME[s.key] && <div className="mt-1.5 text-xs text-muted">Too little traffic to judge this step</div>}
+                {s.volume < MIN_VOLUME[s.key] && <span className="mt-1.5 block text-xs text-muted">Too little traffic to judge this step</span>}
+                </HoverCard>
               </li>
             );
           })}
@@ -211,7 +218,9 @@ function AdsVsOrganic({ p }: { p: ProductFunnel }) {
                   <span className="font-semibold text-ink-2">{LABEL[r.key]}</span>
                   <span className="font-bold text-ink tabular">{r.key === "sales" ? money(r.total) : int(r.total)}</span>
                 </div>
-                <AdsOrganicBar ads={r.ads} organic={r.organic} title={LABEL[r.key]} />
+                <HoverCard tip={splitTip(LABEL[r.key], r.ads, r.organic, r.key === "sales")} interactive label={`${LABEL[r.key]} details`}>
+                  <AdsOrganicBar ads={r.ads} organic={r.organic} title={LABEL[r.key]} />
+                </HoverCard>
               </li>
             ))}
           </ul>

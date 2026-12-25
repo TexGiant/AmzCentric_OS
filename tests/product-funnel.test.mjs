@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { biggestLeak, buildFunnel, buildJourney, combineInputs, hasEnoughVolume, journeyHeights, leakUpside, parseSalesTraffic, searchByAsin, trafficByAsin, weeksInside } from "../src/lib/funnel/rules.ts";
+import { funnelTip, salesTip, stageCost, stageTip, stepTip } from "../src/lib/funnel/tips.ts";
 import { parseSearchCatalog } from "../src/lib/stock/rules.ts";
 
 const ads = (o = {}) => ({ impressions: 10000, clicks: 100, units: 10, orders: 10, sales: 250, cost: 80, ...o });
@@ -139,4 +140,45 @@ test("upside: what the weak step would add at the brand's rate, everything else 
   assert.deepEqual(leakUpside(input, leak("clickToCart", 0.2)), { units: 20, sales: 500 });
   // Nothing sold yet: units can be estimated, a price can't.
   assert.deepEqual(leakUpside({ ...input, ads: ads({ units: 0, sales: 0 }) }, leak("adCvr", 0.1)), { units: 10, sales: null });
+});
+
+const lines = (tip) => Object.fromEntries(tip.lines.map((l) => [l.label, l.value]));
+const ctxOf = (input, o = {}) => ({ input, journey: buildJourney(input), prev: null, prevScale: 1, brand: null, ...o });
+const adsOnly = (o) => ({ asin: "X", ads: ads(o), adsInWeeks: null, traffic: null, search: null });
+const side = (input) => ({ input, journey: buildJourney(input) });
+
+test("hover on a bar: counts, change, share of the brand and ad cost, with missing stages explained", () => {
+  const input = adsOnly();
+  const c = ctxOf(input, { prev: side(adsOnly({ clicks: 80 })), brand: side(adsOnly({ clicks: 400 })) });
+  assert.deepEqual(lines(stageTip(c, 1)), { Total: "100", "Of all impressions": "1.00%", "Vs prior period": "+25.0%", "Share of the brand": "25%", "Ad cost per click": "$0.80" });
+  assert.equal(stageCost(input, "ads", "impressions").value, 8);
+  assert.equal(lines(stageTip(c, 3)).ACOS, "32.0%");
+  const cart = stageTip(c, 2);
+  assert.deepEqual(cart.lines, [], "no zero for a number Amazon hasn't given");
+  assert.match(cart.note, /Brand Analytics/);
+});
+
+test("hover: search counts compare per week, and only with a prior period measured the same way", () => {
+  const input = { ...adsOnly(), adsInWeeks: ads({ impressions: 8000, clicks: 80, orders: 8 }), search: search({ impressions: 40000 }) };
+  const prior = { ...input, search: search({ impressions: 30000 }) };
+  // 4 full weeks now, 3 before: 40,000 vs 30,000 is flat per week.
+  assert.equal(lines(stageTip(ctxOf(input, { prev: side(prior), prevScale: 4 / 3 }), 0))["Vs prior period"], "0.0%");
+  assert.equal(lines(stageTip(ctxOf(input, { prev: side(adsOnly()) }), 0))["Vs prior period"], undefined);
+});
+
+test("hover on a step: rate against the brand and prior period, drop-off, and what the gap is worth", () => {
+  const c = ctxOf(adsOnly(), { prev: side(adsOnly({ units: 8 })), brand: side(adsOnly({ units: 20 })) });
+  const tip = stepTip(c, "adCvr");
+  assert.deepEqual(lines(tip), { Rate: "10.0%", "Brand average": "20.0%", "Vs brand": "−50%", "Prior period": "8.0% (+25.0%)", "Went on": "10 of 100", "Dropped off": "90 · 90%", "At the brand's rate": "about +$250" });
+  assert.ok(tip.note, "a weak step says where to look");
+  assert.match(stepTip(ctxOf(adsOnly({ clicks: 5, units: 1 })), "adCvr").note, /Too little traffic/);
+  assert.deepEqual(stepTip(c, "clickToCart").lines, []);
+});
+
+test("hover on the small funnel and the sales bar", () => {
+  assert.equal(lines(funnelTip(ctxOf(adsOnly()), "X"))["Cart adds"], "Waiting for Amazon");
+  assert.equal(lines(funnelTip(ctxOf(adsOnly()), "X"))["One sale every"], "1,000 impressions");
+  const full = lines(salesTip(ctxOf({ ...adsOnly(), traffic: { sessions: 400, pageViews: 500, units: 40, sales: 1000, buyBoxPct: 99 } })));
+  assert.deepEqual([full["From ads"], full["Organic (est.)"], full.TACOS], ["$250.00 · 25%", "$750.00 · 75%", "8.0%"]);
+  assert.equal(lines(salesTip(ctxOf(adsOnly()))).TACOS, undefined);
 });

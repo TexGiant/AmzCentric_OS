@@ -48,6 +48,7 @@ export function FunnelMethod({ d }: { d: FunnelPageData }) {
         <li>Funnel bars use a log scale so the small stages stay visible. Read the numbers, not the heights, for exact differences.</li>
         <li>A product needs attention when a step runs at least 25% below the brand&apos;s rate with enough traffic to judge.</li>
         <li>&quot;Could add&quot; is an estimate: the sales gained if that one step reached the brand&apos;s rate and nothing else changed.</li>
+        <li>&quot;Prior period&quot; is the same number of days just before.{d.hasSearch && " Search counts are compared per full week, because the two periods can hold a different number of weeks."}</li>
         {d.hasSearch && d.weekFrom && d.weekTo && (
           <li>
             Search stages cover the full weeks {shortDate(d.weekFrom)} – {shortDate(d.weekTo)}.
