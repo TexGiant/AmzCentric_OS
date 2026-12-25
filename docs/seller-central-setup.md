@@ -77,7 +77,7 @@ Run these in the Supabase SQL editor, in order, if they haven't been run yet (al
 - `supabase/migrations/0012_seller_central.sql` (after 0011)
 - `supabase/migrations/0015_product_funnel.sql` (after 0012; Sales & Traffic and cart adds for the Funnel page)
 - `supabase/migrations/0017_amazon_charges.sql` (after 0012; Amazon's charges and fee estimates for the Amazon fees page)
-- `supabase/migrations/0018_total_sales.sql` (after 0012; total sales by day, hour and product)
+
 
 ## 5. Connect each client
 
