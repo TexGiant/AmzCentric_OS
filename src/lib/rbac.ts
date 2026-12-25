@@ -45,7 +45,7 @@ export const PERMS = [
   "leads", // future Leads / Audits / Sales / Marketing areas
   // Defined now, granted to nobody yet.
   "catalog_inventory", // Stock & Prime health (Seller Central): FBA stock by region, fast delivery, zip checks
-  "fees", // what Amazon charges the brand's seller account (sales, fees, reimbursements)
+  "fees", // what Amazon charges the brand's seller account (sales, fees, reimbursements), product costs, expenses and profit
   "campaign_edit", // changing campaigns from the app (later: PPC + Brand managers, with approval)
 ] as const;
 export type Perm = (typeof PERMS)[number];
@@ -199,6 +199,7 @@ export const BRAND_PAGES: Array<{ path: string; perm: Perm }> = [
   { path: "products", perm: "products" },
   { path: "funnel", perm: "products" },
   { path: "inventory", perm: "catalog_inventory" },
+  { path: "profit", perm: "fees" },
   { path: "fees", perm: "fees" },
   { path: "meetings", perm: "meetings.view" },
   { path: "tasks", perm: "tasks.view" },
