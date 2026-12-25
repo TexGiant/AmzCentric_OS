@@ -156,3 +156,19 @@ test("Seller Central sign-in only hands back to Amazon's own hosts (no open redi
   assert.equal(regionOfSellerCentral("sellercentral.amazon.co.uk"), "EU");
   assert.equal(regionOfSellerCentral("sellercentral.amazon.co.jp"), "FE");
 });
+
+test("Brand Analytics reports are only planned once the role is switched on", async () => {
+  const { planReports, REPORT, BRAND_ANALYTICS_REPORTS } = await import("../src/lib/spapi/sync.ts");
+  const off = planReports("2026-12-25", { backfill: true, brandAnalytics: false });
+  assert.deepEqual(
+    off.map((r) => r.type),
+    [REPORT.ledger, REPORT.ledger, REPORT.ledger, REPORT.reserved, REPORT.shipments],
+  );
+  assert.equal(off.length, 5, "a first backfill without Brand Analytics stays well inside Amazon's burst of 15");
+  const on = planReports("2026-12-25", { backfill: true, brandAnalytics: true });
+  assert.ok(on.some((r) => r.type === REPORT.searchCatalog));
+  assert.ok(on.some((r) => r.type === REPORT.salesTraffic));
+  assert.deepEqual(on.filter((r) => !BRAND_ANALYTICS_REPORTS.includes(r.type)), off);
+  const daily = planReports("2026-12-25", { brandAnalytics: false });
+  assert.deepEqual(daily.map((r) => [r.type, r.start]), [[REPORT.ledger, "2026-12-24"], [REPORT.reserved, "2026-12-25"], [REPORT.shipments, "2026-11-27"]]);
+});

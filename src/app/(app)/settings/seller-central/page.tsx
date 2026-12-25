@@ -8,7 +8,7 @@ import { data } from "@/lib/data";
 import { isDemoMode, siteUrl } from "@/lib/env";
 import { param, type SearchParams } from "@/lib/page";
 import { SP_REGIONS, spConfigured, type SpRegion } from "@/lib/spapi/client";
-import { REPORT } from "@/lib/spapi/sync";
+import { BRAND_ANALYTICS_REPORTS, REPORT, brandAnalyticsEnabled } from "@/lib/spapi/sync";
 import { locateFc } from "@/lib/stock/rules";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -25,6 +25,7 @@ const TYPE_LABEL: Record<string, string> = {
   [REPORT.reserved]: "Reserved",
   [REPORT.shipments]: "Shipments by state",
   [REPORT.searchCatalog]: "Search by shipping speed",
+  [REPORT.salesTraffic]: "Sales & Traffic",
 };
 
 type Account = { id: string; name: string; region: SpRegion; selling_partner_id: string; last_error: string | null; created_at: string };
@@ -69,9 +70,14 @@ export default async function SellerCentralPage({ searchParams }: { searchParams
     }
   }
   const linkOf = new Map(links.map((l) => [l.brand_slug, l]));
+  const brandAnalytics = brandAnalyticsEnabled();
   const latestJobs = (brand: string) => {
     const seen = new Map<string, Job>();
-    for (const j of jobs) if (j.brand_slug === brand && !seen.has(j.report_type)) seen.set(j.report_type, j);
+    for (const j of jobs) {
+      // Old Brand Analytics failures aren't news while those reports are switched off.
+      if (!brandAnalytics && BRAND_ANALYTICS_REPORTS.includes(j.report_type)) continue;
+      if (j.brand_slug === brand && !seen.has(j.report_type)) seen.set(j.report_type, j);
+    }
     return [...seen.values()];
   };
   const site = siteUrl();
@@ -154,7 +160,14 @@ export default async function SellerCentralPage({ searchParams }: { searchParams
 
       {accounts.length > 0 && (
         <Card className="mt-4">
-          <CardHeader title="Brands" sub="Which seller account and marketplace each brand's stock and search data come from." />
+          <CardHeader
+            title="Brands"
+            sub={
+              brandAnalytics
+                ? "Which seller account and marketplace each brand's stock and search data come from."
+                : "Which seller account and marketplace each brand's stock data come from. Brand Analytics reports (search by shipping speed, Sales & Traffic) are off until SPAPI_BRAND_ANALYTICS=true is set in Vercel."
+            }
+          />
           <ul className="divide-y divide-line">
             {brands.map((b) => {
               const l = linkOf.get(b.slug);

@@ -4,7 +4,11 @@ import { useActionState, useEffect, useRef } from "react";
 import { addZipCheckAction, linkBrandAction, saveFcRegionAction, syncSellerNowAction, type FormState } from "@/app/seller-actions";
 import { PendingButton } from "@/components/settings-forms";
 import { buttonClass, cn, inputClass, selectClass } from "@/components/ui";
+import { keepPage } from "@/lib/keep-page";
 import { REGIONS } from "@/lib/stock/rules";
+
+const linkBrand = keepPage(linkBrandAction);
+const syncSellerNow = keepPage(syncSellerNowAction);
 
 function Status({ state }: { state: FormState }) {
   if (state.error) return <p className="text-xs font-semibold text-bad">{state.error}</p>;
@@ -23,7 +27,7 @@ export function LinkBrandForm({
   accounts: Array<{ id: string; name: string }>;
   current: { accountId: string; marketplaceId: string } | null;
 }) {
-  const [state, action] = useActionState(linkBrandAction, {});
+  const [state, action] = useActionState(linkBrand, {});
   return (
     <form action={action} className="flex flex-wrap items-end gap-3 px-6 py-3.5">
       <input type="hidden" name="brand" value={brand} />
@@ -54,7 +58,7 @@ export function LinkBrandForm({
 }
 
 export function SyncSellerNowForm({ brand }: { brand?: string }) {
-  const [state, action] = useActionState(syncSellerNowAction, {});
+  const [state, action] = useActionState(syncSellerNow, {});
   return (
     <form action={action} className="flex flex-wrap items-center gap-3">
       {brand && <input type="hidden" name="brand" value={brand} />}
