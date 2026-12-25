@@ -1,7 +1,7 @@
 // Product-level funnel (ads vs organic). Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { biggestLeak, buildFunnel, combineInputs, parseSalesTraffic, searchByAsin, trafficByAsin, weeksInside } from "../src/lib/funnel/rules.ts";
+import { biggestLeak, buildFunnel, buildJourney, combineInputs, hasEnoughVolume, journeyHeights, leakUpside, parseSalesTraffic, searchByAsin, trafficByAsin, weeksInside } from "../src/lib/funnel/rules.ts";
 import { parseSearchCatalog } from "../src/lib/stock/rules.ts";
 
 const ads = (o = {}) => ({ impressions: 10000, clicks: 100, units: 10, orders: 10, sales: 250, cost: 80, ...o });
@@ -91,4 +91,52 @@ test("totals per ASIN; cart adds unknown if any week predates the cart-add colum
     { date: "2026-12-02", asin: "A", parentAsin: null, sessions: 20, pageViews: 30, units: 2, orderItems: 2, sales: 40, buyBoxPct: 80 },
   ]);
   assert.deepEqual(t.get("A"), { sessions: 30, pageViews: 40, units: 3, sales: 60, buyBoxPct: 85 });
+});
+
+const search = (o = {}) => ({ impressions: 40000, clicks: 400, cartAdds: 40, purchases: 20, sales: 500, ...o });
+
+test("funnel diagram without Brand Analytics: ads only, and cart adds are missing, not zero", () => {
+  const j = buildJourney({ asin: "X", ads: ads(), adsInWeeks: null, traffic: null, search: null });
+  assert.equal(j.mode, "ads");
+  assert.deepEqual(j.stages.map((s) => s.value), [10000, 100, null, 10]);
+  assert.deepEqual(j.stages.map((s) => s.rate), [null, 0.01, null, 0.1]);
+  const h = journeyHeights(j);
+  assert.equal(h[0], 1);
+  assert.ok(h[1] > h[2] && h[2] > h[3] && h[3] > 0, "the missing stage sits between its neighbours");
+});
+
+test("funnel diagram with Brand Analytics: every stage comes from the search report", () => {
+  const input = { asin: "X", ads: ads(), adsInWeeks: ads({ impressions: 8000, clicks: 80, orders: 8 }), traffic: null, search: search() };
+  const j = buildJourney(input);
+  assert.deepEqual(j.stages.map((s) => s.value), [40000, 400, 40, 20]);
+  assert.deepEqual(j.stages.map((s) => s.step), [null, "searchCtr", "clickToCart", "cartToPurchase"]);
+  assert.deepEqual([j.stages[3].ads, j.stages[3].organic], [8, 12]);
+
+  // More ad orders than search purchases: no split, rather than "0 organic".
+  const over = buildJourney({ ...input, adsInWeeks: ads({ orders: 25 }) }).stages[3];
+  assert.deepEqual([over.value, over.ads, over.organic], [20, null, null]);
+
+  // Weeks from before cart adds were stored: click → purchase, not compared with a cart step.
+  const noCart = buildJourney({ ...input, search: search({ cartAdds: null }) }).stages;
+  assert.equal(noCart[2].value, null);
+  assert.deepEqual([noCart[3].rate, noCart[3].step], [0.05, null]);
+});
+
+test("an empty product draws without NaN and is too quiet to judge", () => {
+  const input = { asin: "X", ads: ads({ impressions: 0, clicks: 0, units: 0, orders: 0, sales: 0 }), adsInWeeks: null, traffic: null, search: null };
+  assert.ok(journeyHeights(buildJourney(input)).every(Number.isFinite));
+  assert.equal(hasEnoughVolume(buildFunnel(input)), false);
+});
+
+test("upside: what the weak step would add at the brand's rate, everything else unchanged", () => {
+  const leak = (step, brandRate) => ({ step, label: "", rate: 0, brandRate, ratio: 0 });
+  const input = { asin: "X", ads: ads(), adsInWeeks: null, traffic: { sessions: 400, pageViews: 500, units: 40, sales: 1000, buyBoxPct: 99 }, search: search() };
+  // 100 ad clicks at 20% = 20 units, 10 more than now, at $25 each.
+  assert.deepEqual(leakUpside(input, leak("adCvr", 0.2)), { units: 10, sales: 250 });
+  // 100 more clicks, of which 10% buy.
+  assert.deepEqual(leakUpside(input, leak("adCtr", 0.02)), { units: 10, sales: 250 });
+  // 40 more carts, of which half buy.
+  assert.deepEqual(leakUpside(input, leak("clickToCart", 0.2)), { units: 20, sales: 500 });
+  // Nothing sold yet: units can be estimated, a price can't.
+  assert.deepEqual(leakUpside({ ...input, ads: ads({ units: 0, sales: 0 }) }, leak("adCvr", 0.1)), { units: 10, sales: null });
 });

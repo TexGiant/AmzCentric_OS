@@ -87,7 +87,11 @@ const DEMO_SHAPES: Array<[number, number, number, number]> = [
 ];
 const one = (t: number): SpeedCounts => ({ total: Math.round(t), sameDay: 0, oneDay: Math.round(t * 0.4), twoDay: Math.round(t * 0.35) });
 
+/** This sample brand has no Seller Central reports yet, to see the page on ad data alone. */
+const DEMO_ADS_ONLY = "bloomwell";
+
 async function demoData(brand: string, from: string, to: string): Promise<FunnelData> {
+  if (brand === DEMO_ADS_ONLY) return { linked: true, ready: true, traffic: [], weeks: [], trafficThrough: null };
   const products = await demoSource.products(brand, from, to);
   const traffic: TrafficRow[] = products.map((p, i) => {
     const [, perClick, , ] = DEMO_SHAPES[i % DEMO_SHAPES.length];

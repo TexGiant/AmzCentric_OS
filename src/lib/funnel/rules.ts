@@ -217,6 +217,106 @@ export function biggestLeak(f: Funnel, brand: Funnel): Leak | null {
   return worst;
 }
 
+/** What a weak step means in plain words, and where to look first. */
+export const STEP_PROBLEM: Record<StepKey, { title: string; hint: string }> = {
+  searchCtr: { title: "Few clicks from search", hint: "Shoppers see it in search but don't click. Check the main image, title, price, rating and review count against the products around it." },
+  clickToCart: { title: "Few add to cart", hint: "Shoppers open the page but don't add to cart. Check price, images, A+ content, reviews, the delivery date shown and whether we hold the Buy Box." },
+  cartToPurchase: { title: "Carts abandoned", hint: "Shoppers add it to the cart but don't buy. Check for a price jump at checkout, slow delivery, an expired coupon, low stock or a competitor deal." },
+  unitSession: { title: "Visits don't buy", hint: "Page visits don't turn into orders. Check the listing, price, reviews and Buy Box." },
+  adCtr: { title: "Ads rarely clicked", hint: "Ads are shown but rarely clicked. Check targeting relevance, the main image and placements." },
+  adCvr: { title: "Ad clicks don't buy", hint: "Ad clicks don't turn into orders. Check for search terms that don't match the product, add negatives, and check the listing." },
+};
+
+/** Whether any step has enough volume to be judged at all. */
+export function hasEnoughVolume(f: Funnel): boolean {
+  return f.steps.some((s) => s.rate != null && s.volume >= MIN_VOLUME[s.key]);
+}
+
+/**
+ * Extra units and sales if the leaking step ran at the brand's rate and every other step stayed the same.
+ * Sales is null when there are no sales to take an average price from.
+ */
+export function leakUpside(i: FunnelInput, leak: Leak): { units: number; sales: number | null } | null {
+  const { ads, search: s, traffic: t } = i;
+  const b = leak.brandRate;
+  const adPrice = div(ads.sales, ads.units);
+  const searchPrice = s ? div(s.sales, s.purchases) : null;
+  let units: number | null = null;
+  let price: number | null = null;
+  if (leak.step === "adCtr") [units, price] = [(ads.impressions * b - ads.clicks) * (div(ads.units, ads.clicks) ?? 0), adPrice];
+  else if (leak.step === "adCvr") [units, price] = [ads.clicks * b - ads.units, adPrice];
+  else if (leak.step === "unitSession" && t) [units, price] = [t.sessions * b - t.units, div(t.sales, t.units)];
+  else if (leak.step === "searchCtr" && s) [units, price] = [(s.impressions * b - s.clicks) * (div(s.purchases, s.clicks) ?? 0), searchPrice];
+  else if (leak.step === "clickToCart" && s?.cartAdds != null) [units, price] = [(s.clicks * b - s.cartAdds) * (div(s.purchases, s.cartAdds) ?? 0), searchPrice];
+  else if (leak.step === "cartToPurchase" && s?.cartAdds != null) [units, price] = [s.cartAdds * b - s.purchases, searchPrice];
+  if (units == null || units <= 0) return null;
+  return { units, sales: price == null ? null : units * price };
+}
+
+// ── The funnel diagram ──────────────────────────────────────────────────
+
+export type JourneyStage = {
+  key: "impressions" | "clicks" | "cartAdds" | "orders";
+  label: string;
+  /** Null = Amazon hasn't given us this stage (never shown as zero). */
+  value: number | null;
+  /** Ads / organic split; null when Amazon doesn't split this stage. */
+  ads: number | null;
+  organic: number | null;
+  /** Rate from the last known stage before this one. */
+  rate: number | null;
+  /** The step that rate belongs to, to compare with the brand (null when a stage in between is missing). */
+  step: StepKey | null;
+};
+export type Journey = { mode: "search" | "ads"; stages: JourneyStage[] };
+
+/**
+ * Impression → click → cart add → order, from ONE source so the stages can be compared:
+ * all search traffic when Brand Analytics covers the product, otherwise Sponsored Products alone
+ * (where Amazon gives no cart adds).
+ */
+export function buildJourney(i: FunnelInput): Journey {
+  const s = i.search;
+  if (!s) {
+    const a = i.ads;
+    const only = (v: number) => ({ value: v, ads: v, organic: null });
+    return {
+      mode: "ads",
+      stages: [
+        { key: "impressions", label: "Ad impressions", ...only(a.impressions), rate: null, step: null },
+        { key: "clicks", label: "Ad clicks", ...only(a.clicks), rate: div(a.clicks, a.impressions), step: "adCtr" },
+        { key: "cartAdds", label: "Cart adds", value: null, ads: null, organic: null, rate: null, step: null },
+        { key: "orders", label: "Units sold", ...only(a.units), rate: div(a.units, a.clicks), step: "adCvr" },
+      ],
+    };
+  }
+  const w = i.adsInWeeks ?? ZERO_ADS;
+  // Ad orders include 7-day attribution and product-page ads, so they can exceed the search report's total.
+  // Then there's no meaningful split, and "0 organic" would be wrong.
+  const split = (total: number, ads: number) => (ads > total ? { value: total, ads: null, organic: null } : { value: total, ads, organic: total - ads });
+  const cart = s.cartAdds;
+  return {
+    mode: "search",
+    stages: [
+      { key: "impressions", label: "Search impressions", ...split(s.impressions, w.impressions), rate: null, step: null },
+      { key: "clicks", label: "Search clicks", ...split(s.clicks, w.clicks), rate: div(s.clicks, s.impressions), step: "searchCtr" },
+      { key: "cartAdds", label: "Cart adds", value: cart, ads: null, organic: null, rate: div(cart, s.clicks), step: cart == null ? null : "clickToCart" },
+      { key: "orders", label: "Purchases", ...split(s.purchases, w.orders), rate: div(s.purchases, cart ?? s.clicks), step: cart == null ? null : "cartToPurchase" },
+    ],
+  };
+}
+
+/**
+ * Bar heights (0–1) on a log scale: on a straight scale 0.4% of impressions would be invisible.
+ * A missing stage gets the midpoint of its neighbours so the shape stays whole (it's drawn as an outline).
+ */
+export function journeyHeights(j: Journey): number[] {
+  const max = Math.max(1, ...j.stages.map((s) => s.value ?? 0));
+  const h = j.stages.map((s) => (s.value == null ? null : Math.log10(s.value + 1) / Math.log10(max + 1)));
+  // Rounded so the server and the browser draw the same path (their Math.log10 can differ in the last digit).
+  return h.map((v, k) => Math.round((v ?? ((h[k - 1] ?? 0) + (h[k + 1] ?? 0)) / 2) * 1000) / 1000);
+}
+
 // ── Aggregation helpers ─────────────────────────────────────────────────
 
 export const ZERO_ADS: AdCounts = { impressions: 0, clicks: 0, units: 0, orders: 0, sales: 0, cost: 0 };

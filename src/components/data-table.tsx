@@ -20,6 +20,8 @@ export type Column = {
   tag?: string;
   /** Sort by another field (e.g. an ISO date behind a display label). */
   sortKey?: string;
+  /** Row field holding a URL: the cell links there, in a new tab. */
+  hrefKey?: string;
   /** Keep the cell on one line (dates, short labels). */
   nowrap?: boolean;
 };
@@ -459,6 +461,11 @@ export function DataTable({
                           {(c.badgeDot ?? true) && <span className="size-1.5 rounded-full bg-current" />}
                           {String(v)}
                         </span>
+                      ) : c.hrefKey && r[c.hrefKey] ? (
+                        <a href={String(r[c.hrefKey])} target="_blank" rel="noopener" className="hover:underline hover:underline-offset-[3px]">
+                          {formatValue(c.format ?? "text", v)}
+                          <span className="sr-only"> (opens in a new tab)</span>
+                        </a>
                       ) : (
                         formatValue(c.format ?? "text", v)
                       )}
