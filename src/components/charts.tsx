@@ -31,12 +31,15 @@ function ChartTooltip({
   label,
   labelFormat,
   valueFormat,
+  detail,
 }: {
   active?: boolean;
   payload?: TooltipRow[];
   label?: string | number;
   labelFormat?: (l: string) => string;
   valueFormat: (key: string, v: number) => string;
+  /** An extra line under the values, e.g. the counts behind a rate. */
+  detail?: (l: string) => string | undefined;
 }) {
   if (!active || !payload?.length) return null;
   return (
@@ -49,6 +52,7 @@ function ChartTooltip({
           <span className="font-bold text-white tabular">{valueFormat(String(p.dataKey), Number(p.value))}</span>
         </div>
       ))}
+      {detail?.(String(label)) && <div className="mt-1.5 border-t border-white/15 pt-1.5">{detail(String(label))}</div>}
     </div>
   );
 }
@@ -234,7 +238,7 @@ export function HourlyClicksChart({ data }: { data: Array<{ hour: number; clicks
 }
 
 /** One product's rate over time next to the brand's (each point covers `date` to `to`). */
-export function RateTrendChart({ data, digits }: { data: Array<{ date: string; to: string; product: number | null; brand: number | null }>; digits: number }) {
+export function RateTrendChart({ data, digits }: { data: Array<{ date: string; to: string; product: number | null; brand: number | null; detail: string }>; digits: number }) {
   const span = (d: string) => {
     const to = data.find((x) => x.date === d)?.to;
     return to && to !== d ? `${shortDate(d)} – ${shortDate(to)}` : shortDate(d);
@@ -242,7 +246,7 @@ export function RateTrendChart({ data, digits }: { data: Array<{ date: string; t
   return (
     <>
       <div className="px-2 pb-2">
-        <Legend items={[{ label: "This product", color: NAVY }, { label: "Brand average", color: "#94a3b8", dashed: true }]} />
+        <Legend items={[{ label: "This product", color: "#2d527e" }, { label: "Brand average", color: "#94a3b8", dashed: true }]} />
       </div>
       <div className="h-56 w-full">
         <ResponsiveContainer>
@@ -250,9 +254,9 @@ export function RateTrendChart({ data, digits }: { data: Array<{ date: string; t
             <CartesianGrid vertical={false} stroke={GRID} />
             <XAxis dataKey="date" tickFormatter={shortDate} tick={AXIS} axisLine={false} tickLine={false} minTickGap={28} />
             <YAxis domain={[0, "auto"]} tickFormatter={(v: number) => `${(v * 100).toFixed(digits)}%`} tick={AXIS} axisLine={false} tickLine={false} width={50} />
-            <Tooltip content={<ChartTooltip labelFormat={span} valueFormat={(_, v) => `${(v * 100).toFixed(digits)}%`} />} />
+            <Tooltip content={<ChartTooltip labelFormat={span} valueFormat={(_, v) => `${(v * 100).toFixed(digits)}%`} detail={(d) => data.find((x) => x.date === d)?.detail} />} />
             <Line dataKey="brand" name="Brand average" stroke="#94a3b8" strokeWidth={1.5} strokeDasharray="6 4" dot={false} type="linear" />
-            <Line dataKey="product" name="This product" stroke={NAVY} strokeWidth={2} dot={{ r: 4, fill: NAVY, stroke: "#fff", strokeWidth: 2 }} type="linear" />
+            <Line dataKey="product" name="This product" stroke="#2d527e" strokeWidth={2} dot={{ r: 4, fill: "#2d527e", stroke: "#fff", strokeWidth: 2 }} type="linear" />
           </ComposedChart>
         </ResponsiveContainer>
       </div>

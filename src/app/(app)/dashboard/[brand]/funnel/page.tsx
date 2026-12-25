@@ -1,4 +1,5 @@
 import { ArrowUpRight, CheckCircle2 } from "lucide-react";
+import { HoverCard } from "@/components/hover-card";
 import { Card, CardHeader, Empty, Kpi, PageHeader, Pill } from "@/components/ui";
 import { RangePicker } from "@/components/date-range";
 import { DataTable } from "@/components/data-table";
@@ -7,7 +8,8 @@ import { FunnelExplorer, type ExplorerRow, type RateCell } from "@/components/fu
 import { FunnelMethod, SellerDataNotice } from "@/components/funnel-notes";
 import { rangeParams } from "@/lib/dates";
 import { money, pct } from "@/lib/format";
-import { loadFunnel, priorAds, type ProductFunnel } from "@/lib/funnel/load";
+import { brandTipContext, loadFunnel, tipContext, type ProductFunnel } from "@/lib/funnel/load";
+import { funnelTip, salesTip, stepTip, type Tip, type TipContext } from "@/lib/funnel/tips";
 import { STEP_PROBLEM, type Funnel, type Journey, type StepKey } from "@/lib/funnel/rules";
 import { change } from "@/lib/metrics";
 import { brandRange, customParams, getBrandOr404, param, rangeLabel, type BrandParams, type SearchParams } from "@/lib/page";
@@ -22,7 +24,8 @@ export default async function FunnelPage({ params, searchParams }: { params: Bra
   const sp = await searchParams;
   const brand = await getBrandOr404(slug, "products");
   const range = await brandRange(slug, param(sp, "range"), 30, customParams(sp));
-  const [d, prev] = await Promise.all([loadFunnel(slug, range.from, range.to), priorAds(slug, range.prevFrom, range.prevTo)]);
+  const [d, before] = await Promise.all([loadFunnel(slug, range.from, range.to), loadFunnel(slug, range.prevFrom, range.prevTo)]);
+  const prev = before.brandInput.ads;
 
   const ads = d.brandInput.ads;
   const query = new URLSearchParams(rangeParams(range));
@@ -48,7 +51,7 @@ export default async function FunnelPage({ params, searchParams }: { params: Bra
             right={<FunnelLegend journey={d.brandJourney} />}
           />
           <div className="px-6 py-6">
-            <FunnelChart journey={d.brandJourney} />
+            <FunnelChart ctx={brandTipContext(d, before)} />
           </div>
         </Card>
 
@@ -97,7 +100,7 @@ export default async function FunnelPage({ params, searchParams }: { params: Bra
 
       <Card className="mt-4 overflow-hidden">
         <FunnelExplorer
-          rows={d.products.map((p) => explorerRow(p, d.brandFunnel, hrefOf(p.asin)))}
+          rows={d.products.map((p) => explorerRow(p, d.brandFunnel, hrefOf(p.asin), tipContext(d, before, p)))}
           brand={{ mode: d.brandJourney.mode, click: d.brandJourney.stages[1].rate, conversion: conversionOf(d.brandJourney) }}
           salesLabel={salesLabel}
           table={<FunnelTable products={d.products} hrefOf={hrefOf} exportName={`${slug}-funnel-${range.from}-${range.to}`} search={d.hasSearch} traffic={d.hasTraffic} />}
@@ -111,26 +114,37 @@ export default async function FunnelPage({ params, searchParams }: { params: Bra
 /** How many products are fine, leaking, or too quiet to judge. */
 function Health({ products }: { products: ProductFunnel[] }) {
   const parts = [
-    { label: "On track", cls: "bg-good", n: products.filter((p) => p.status === "ok").length },
-    { label: "Needs attention", cls: "bg-bad", n: products.filter((p) => p.status === "attention").length },
-    { label: "Not enough data", cls: "bg-faint", n: products.filter((p) => p.status === "low").length },
-  ].filter((p) => p.n > 0);
+    { label: "On track", cls: "bg-good", items: products.filter((p) => p.status === "ok") },
+    { label: "Needs attention", cls: "bg-bad", items: products.filter((p) => p.status === "attention") },
+    { label: "Not enough data", cls: "bg-faint", items: products.filter((p) => p.status === "low") },
+  ].filter((p) => p.items.length > 0);
+  const total = products.reduce((a, p) => a + p.sales, 0);
+  const tip = (label: string, items: ProductFunnel[]): Tip => ({
+    title: `${label}: ${items.length} of ${products.length}`,
+    lines: [
+      { label: "Share of sales", value: pct(over(items.reduce((a, p) => a + p.sales, 0), total), 0) },
+      ...items.slice(0, 5).map((p) => ({ label: p.name, value: money(p.sales, 0) })),
+    ],
+    note: items.length > 5 ? `And ${items.length - 5} more.` : undefined,
+  });
   if (!parts.length) return null;
   return (
     <div className="mt-auto border-t border-line px-6 py-4">
       <div className="text-xs font-semibold text-muted">
         {products.length} {products.length === 1 ? "product" : "products"}
       </div>
-      <div className="mt-2 flex h-2 gap-0.5 overflow-hidden rounded-pill" aria-hidden>
+      <div className="flex gap-0.5">
         {parts.map((p) => (
-          <div key={p.label} className={p.cls} style={{ flexGrow: p.n, flexBasis: 0 }} />
+          <HoverCard key={p.label} tip={tip(p.label, p.items)} interactive className="py-2" style={{ flexGrow: p.items.length, flexBasis: 0 }}>
+            <span className={`block h-2.5 rounded-[4px] ${p.cls}`} />
+          </HoverCard>
         ))}
       </div>
-      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
         {parts.map((p) => (
           <span key={p.label} className="inline-flex items-center gap-1.5">
             <span className={`size-2 rounded-full ${p.cls}`} aria-hidden />
-            {p.label} <span className="font-bold text-ink">{p.n}</span>
+            {p.label} <span className="font-bold text-ink">{p.items.length}</span>
           </span>
         ))}
       </div>
@@ -140,8 +154,8 @@ function Health({ products }: { products: ProductFunnel[] }) {
 
 const conversionOf = (j: Journey) => over(j.stages[3].value ?? 0, j.stages[1].value ?? 0);
 
-function explorerRow(p: ProductFunnel, brand: Funnel, href: string): ExplorerRow {
-  const cell = (step: StepKey): RateCell => ({ step, rate: rate(p.funnel, step), brand: brandRateOf(brand, step) });
+function explorerRow(p: ProductFunnel, brand: Funnel, href: string, ctx: TipContext): ExplorerRow {
+  const cell = (step: StepKey): RateCell => ({ step, rate: rate(p.funnel, step), brand: brandRateOf(brand, step), tip: stepTip(ctx, step) });
   const search = p.journey.mode === "search";
   const cart = search && p.input.search?.cartAdds != null;
   return {
@@ -156,7 +170,11 @@ function explorerRow(p: ProductFunnel, brand: Funnel, href: string): ExplorerRow
     buy: cell(cart ? "cartToPurchase" : "adCvr"),
     conversion: conversionOf(p.journey),
     sales: p.sales,
+    spend: p.input.ads.cost,
+    acos: over(p.input.ads.cost, p.input.ads.sales),
     upsideSales: p.upside?.sales ?? null,
+    funnelTip: funnelTip(ctx, p.name),
+    salesTip: salesTip(ctx),
   };
 }
 

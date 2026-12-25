@@ -1,11 +1,15 @@
+import { useId } from "react";
 import { Hourglass } from "lucide-react";
+import { HoverCard } from "@/components/hover-card";
 import { cn } from "@/components/ui";
-import { compact, int, pct } from "@/lib/format";
-import { journeyHeights, type Funnel, type Journey, type JourneyStage, type Leak, type StepKey } from "@/lib/funnel/rules";
+import { money, pct } from "@/lib/format";
+import { STEP_LABELS, journeyHeights, type Funnel, type Journey, type JourneyStage, type Leak, type StepKey } from "@/lib/funnel/rules";
+import { bigNumber as big, stageCost, stageTip, stepPct, stepTip, type Tip, type TipContext } from "@/lib/funnel/tips";
 
 /*
- * The funnel diagram: one bar per stage, narrowing from impression to purchase, with the rate
- * into the next stage between the bars. Amber = ads, navy = organic, slate = not split by Amazon,
+ * The funnel diagram: one bar per stage, narrowing from impression to purchase, with the ads and
+ * organic streams flowing between them and the rate into the next stage on top. Hovering, focusing
+ * or tapping any bar or stream shows its details. Amber = ads, navy = organic, slate = not split by Amazon,
  * dashed outline = Amazon hasn't given us that stage yet.
  */
 
@@ -13,9 +17,7 @@ export const ADS = "bg-brand";
 export const ORGANIC = "bg-navy-400";
 const UNSPLIT = "bg-navy-300";
 
-const big = (v: number) => (v >= 100000 ? compact(v) : int(v));
-/** Click rates are fractions of a percent, so they need a second decimal. */
-export const stepPct = (k: StepKey | null, v: number | null) => pct(v, k === "searchCtr" || k === "adCtr" ? 2 : 1);
+export { stepPct };
 export const brandRateOf = (brand: Funnel | undefined, k: StepKey | null) => (k && brand ? (brand.steps.find((s) => s.key === k)?.rate ?? null) : null);
 
 function Swatch({ className, label }: { className: string; label: string }) {
@@ -42,21 +44,29 @@ export function FunnelLegend({ journey }: { journey: Journey }) {
   );
 }
 
-/** The filled part of a stage, split into ads and organic when Amazon tells us. */
-function Fill({ stage, vertical }: { stage: JourneyStage; vertical: boolean }) {
+const adsShare = (s: JourneyStage) => (s.value && s.ads != null && s.organic != null ? s.ads / s.value : null);
+
+/** The filled part of a stage, split into ads and organic when Amazon tells us. `size` is its length in px, when known. */
+function Fill({ stage, vertical, size }: { stage: JourneyStage; vertical: boolean; size?: number }) {
   if (stage.value == null)
     return (
-      <div className="grid size-full place-items-center rounded-lg border-[1.5px] border-dashed border-navy-300/70 bg-canvas text-navy-300">
+      <span className="grid size-full place-items-center rounded-lg border-[1.5px] border-dashed border-navy-300/70 bg-canvas text-navy-300">
         <Hourglass className="size-4" strokeWidth={1.75} aria-hidden />
-      </div>
+      </span>
     );
-  const share = stage.value > 0 && stage.ads != null && stage.organic != null ? stage.ads / stage.value : null;
-  if (share == null) return <div className={cn("size-full rounded-lg", stage.ads != null ? ADS : UNSPLIT)} />;
+  const share = adsShare(stage);
+  if (share == null) return <span className={cn("block size-full rounded-lg", stage.ads != null ? ADS : UNSPLIT)} />;
+  const part = (v: number, cls: string) =>
+    v > 0 && (
+      <span className={cn("grid min-h-0 min-w-0 place-items-center text-xs font-bold", cls)} style={{ flexGrow: v, flexBasis: 0 }}>
+        {(size != null ? v * size >= 22 : v >= 0.2) && pct(v, 0)}
+      </span>
+    );
   return (
-    <div className={cn("flex size-full gap-0.5 overflow-hidden rounded-lg", vertical ? "flex-col" : "flex-row")}>
-      {share > 0 && <div className={ADS} style={{ flexGrow: share, flexBasis: 0 }} />}
-      {share < 1 && <div className={ORGANIC} style={{ flexGrow: 1 - share, flexBasis: 0 }} />}
-    </div>
+    <span className={cn("flex size-full gap-0.5 overflow-hidden rounded-lg", vertical ? "flex-col" : "flex-row")}>
+      {part(share, cn(ADS, "text-navy-900"))}
+      {part(1 - share, cn(ORGANIC, "text-white"))}
+    </span>
   );
 }
 
@@ -83,15 +93,61 @@ function Split({ stage }: { stage: JourneyStage }) {
   );
 }
 
-export function FunnelChart({ journey, brand, leak }: { journey: Journey; brand?: Funnel; leak?: Leak | null }) {
+const COLOR = { ads: "var(--color-brand)", organic: "var(--color-navy-400)", both: "var(--color-navy-300)" };
+const H = 232;
+
+/** The streams from one bar to the next: ads above, organic below, blending where Amazon stops splitting them. */
+function Streams({ from, to, a, b }: { from: JourneyStage; to: JourneyStage; a: number; b: number }) {
+  const id = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const [sa, sb] = [adsShare(from), adsShare(to)];
+  const band = (a0: number, a1: number, b0: number, b1: number) => `M0 ${a0} C50 ${a0} 50 ${b0} 100 ${b0} V${b1} C50 ${b1} 50 ${a1} 0 ${a1} Z`;
+  const [ta, tb] = [(H - a) / 2, (H - b) / 2];
+  const colorOf = (s: JourneyStage, stream: "ads" | "organic") => (adsShare(s) != null ? COLOR[stream] : s.ads != null ? COLOR.ads : COLOR.both);
+  const share = sa ?? sb;
+  const streams: Array<{ key: "ads" | "organic"; d: string }> =
+    share == null
+      ? [{ key: "ads", d: band(ta, ta + a, tb, tb + b) }]
+      : [
+          { key: "ads", d: band(ta, ta + a * (sa ?? share), tb, tb + b * (sb ?? share)) },
+          { key: "organic", d: band(ta + a * (sa ?? share), ta + a, tb + b * (sb ?? share), tb + b) },
+        ];
+  return (
+    <svg viewBox={`0 0 100 ${H}`} preserveAspectRatio="none" className="absolute inset-0 size-full" aria-hidden>
+      <defs>
+        {streams.map((s) => (
+          <linearGradient key={s.key} id={`${id}${s.key}`}>
+            <stop offset="0%" stopColor={colorOf(from, s.key)} />
+            <stop offset="100%" stopColor={colorOf(to, s.key)} />
+          </linearGradient>
+        ))}
+      </defs>
+      {streams.map((s) => (
+        <path key={s.key} d={s.d} fill={`url(#${id}${s.key})`} opacity={0.3} />
+      ))}
+    </svg>
+  );
+}
+
+const lost = (from: JourneyStage | undefined, to: JourneyStage) => (from?.value != null && to.value != null && from.value > to.value ? from.value - to.value : null);
+
+export function FunnelChart({ ctx, brand, leak }: { ctx: TipContext; brand?: Funnel; leak?: Leak | null }) {
+  const { journey } = ctx;
   const heights = journeyHeights(journey);
-  const H = 208;
   const px = heights.map((h) => Math.max(10, Math.round(h * H)));
   const last = journey.stages.length - 1;
+  const cost = (s: JourneyStage) => stageCost(ctx.input, journey.mode, s.key);
+  /** A step hidden behind a missing stage is still described by the rate that skips it. */
+  const tipInto = (s: JourneyStage): Tip => (s.step ? stepTip(ctx, s.step) : { title: `Into ${s.label.toLowerCase()}`, lines: s.rate != null ? [{ label: "Clicks that buy", value: pct(s.rate) }] : [], note: "Cart adds are missing for these dates, so this step can't be compared with the brand." });
+  // The last stage before this one that has a number.
+  const before = (i: number) => journey.stages.slice(0, i).findLast((s) => s.value != null);
+
   return (
     <figure>
-      {/* Wide screens: left to right */}
-      <div className="hidden md:grid" style={{ gridTemplateColumns: "minmax(0,1.25fr) minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr) minmax(0,1.25fr)" }}>
+      {/* Wide screens: left to right. Pointing at one part fades the others. */}
+      <div
+        className="hidden md:grid [&_[data-part]]:transition-opacity [&:has([data-part]:hover)_[data-part]:not(:hover)]:opacity-45"
+        style={{ gridTemplateColumns: "minmax(0,1.25fr) minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr) minmax(0,1.25fr)" }}
+      >
         {journey.stages.map((s, i) => (
           <div key={s.key} style={{ gridColumn: i * 2 + 1, gridRow: 1 }} className="pb-3">
             <div className="text-[13px] font-semibold whitespace-nowrap text-muted">{s.label}</div>
@@ -99,52 +155,83 @@ export function FunnelChart({ journey, brand, leak }: { journey: Journey; brand?
           </div>
         ))}
         {journey.stages.map((s, i) => (
-          <div key={s.key} style={{ gridColumn: i * 2 + 1, gridRow: 2, height: H }} className="flex items-center">
-            <div className="w-full" style={{ height: px[i] }}>
-              <Fill stage={s} vertical />
-            </div>
-          </div>
+          <HoverCard key={s.key} tip={stageTip(ctx, i)} interactive label={`${s.label} details`} style={{ gridColumn: i * 2 + 1, gridRow: 2, height: px[i] }} className="self-center">
+            <Fill stage={s} vertical size={px[i]} />
+          </HoverCard>
         ))}
         {journey.stages.slice(0, last).map((s, i) => {
           const next = journey.stages[i + 1];
-          const [a, b] = [px[i], px[i + 1]];
+          // Clicks → missing cart adds has no rate of its own: it shares the click → order details.
+          const target = next.rate != null ? next : journey.stages.slice(i + 1).find((x) => x.rate != null);
           return (
-            <div key={s.key} style={{ gridColumn: i * 2 + 2, gridRow: 2, height: H }} className="relative">
-              <svg viewBox={`0 0 100 ${H}`} preserveAspectRatio="none" className="absolute inset-0 size-full" aria-hidden>
-                <path d={`M0 ${(H - a) / 2} C50 ${(H - a) / 2} 50 ${(H - b) / 2} 100 ${(H - b) / 2} V${(H + b) / 2} C50 ${(H + b) / 2} 50 ${(H + a) / 2} 0 ${(H + a) / 2} Z`} fill="var(--color-navy-300)" opacity={0.16} />
-              </svg>
+            <HoverCard key={s.key} tip={target ? tipInto(target) : { title: "No data yet", lines: [] }} interactive={next.rate != null} label={target?.step ? `${STEP_LABELS[target.step]} details` : undefined} style={{ gridColumn: i * 2 + 2, gridRow: 2, height: H }} className="relative">
+              <Streams from={s} to={next} a={px[i]} b={px[i + 1]} />
               {next.rate != null && (
-                <div className="absolute inset-0 grid place-items-center">
+                <span className="absolute inset-0 grid place-items-center">
                   <RatePill stage={next} brand={brand} leak={leak} />
+                </span>
+              )}
+            </HoverCard>
+          );
+        })}
+        {journey.stages.map((s, i) => {
+          const c = cost(s);
+          return (
+            <div key={s.key} style={{ gridColumn: i * 2 + 1, gridRow: 3 }} className="space-y-1.5 pt-3 text-xs font-semibold">
+              <Split stage={s} />
+              {c && (
+                <div className="font-normal text-muted">
+                  <span className="font-bold text-ink">{money(c.value)}</span> ad cost {c.unit}
                 </div>
               )}
             </div>
           );
         })}
-        {journey.stages.map((s, i) => (
-          <div key={s.key} style={{ gridColumn: i * 2 + 1, gridRow: 3 }} className="pt-3 text-xs font-semibold">
-            <Split stage={s} />
-          </div>
-        ))}
+        {journey.stages.slice(1).map((s, i) => {
+          const n = lost(before(i + 1), s);
+          return (
+            n != null && (
+              <div key={s.key} style={{ gridColumn: i * 2 + 2, gridRow: 3 }} className="px-1 pt-3 text-center text-xs text-muted">
+                <span className="block font-bold text-ink-2">{big(n)}</span>
+                drop off
+              </div>
+            )
+          );
+        })}
       </div>
 
-      {/* Phones: top to bottom */}
+      {/* Phones: top to bottom. Tap a bar or a rate for its details. */}
       <ol className="md:hidden">
-        {journey.stages.map((s, i) => (
-          <li key={s.key} className="flex flex-col items-center">
-            {i > 0 && (s.rate != null ? <div className="py-2.5"><RatePill stage={s} brand={brand} leak={leak} /></div> : <div className="h-3" />)}
-            <div className="mb-1.5 flex items-baseline gap-2">
-              <span className="text-[13px] font-semibold text-muted">{s.label}</span>
-              <span className="font-display text-lg font-bold text-ink">{s.value == null ? "—" : big(s.value)}</span>
-            </div>
-            <div className="h-9" style={{ width: `${Math.max(12, heights[i] * 100)}%` }}>
-              <Fill stage={s} vertical={false} />
-            </div>
-            <div className="mt-1.5 text-xs font-semibold [&>span]:flex-row [&>span]:gap-3">
-              <Split stage={s} />
-            </div>
-          </li>
-        ))}
+        {journey.stages.map((s, i) => {
+          const c = cost(s);
+          return (
+            <li key={s.key} className="flex flex-col items-center">
+              {i > 0 &&
+                (s.rate != null ? (
+                  <HoverCard tip={tipInto(s)} interactive label="Step details" className="my-2.5">
+                    <RatePill stage={s} brand={brand} leak={leak} />
+                  </HoverCard>
+                ) : (
+                  <div className="h-3" />
+                ))}
+              <div className="mb-1.5 flex items-baseline gap-2">
+                <span className="text-[13px] font-semibold text-muted">{s.label}</span>
+                <span className="font-display text-lg font-bold text-ink">{s.value == null ? "—" : big(s.value)}</span>
+              </div>
+              <HoverCard tip={stageTip(ctx, i)} interactive label={`${s.label} details`} className="h-10" style={{ width: `${Math.max(12, heights[i] * 100)}%` }}>
+                <Fill stage={s} vertical={false} />
+              </HoverCard>
+              <div className="mt-1.5 text-center text-xs font-semibold [&>span]:flex-row [&>span]:justify-center [&>span]:gap-3">
+                <Split stage={s} />
+                {c && (
+                  <div className="mt-0.5 font-normal text-muted">
+                    <span className="font-bold text-ink">{money(c.value)}</span> ad cost {c.unit}
+                  </div>
+                )}
+              </div>
+            </li>
+          );
+        })}
       </ol>
     </figure>
   );
@@ -159,7 +246,6 @@ export function MiniFunnel({ journey, leak }: { journey: Journey; leak: Leak | n
   const label = journey.stages.map((s) => `${s.label} ${s.value == null ? "not available" : big(s.value)}`).join(", ");
   return (
     <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={label} className="shrink-0">
-      <title>{label}</title>
       {journey.stages.slice(0, -1).map((s, i) => {
         const [a, b] = [px[i], px[i + 1]];
         const next = journey.stages[i + 1];
@@ -199,16 +285,16 @@ export function RateVsBrand({ rate, brand, weak }: { rate: number | null; brand:
 export function AdsOrganicBar({ ads, organic, title }: { ads: number; organic: number; title: string }) {
   const total = ads + organic;
   if (total <= 0) return <div className="h-7 rounded-lg bg-canvas" />;
-  const part = (v: number, cls: string, name: string) =>
+  const part = (v: number, cls: string) =>
     v > 0 && (
-      <div className={cn("flex items-center overflow-hidden rounded-[4px] px-2 text-xs font-bold", cls)} style={{ width: `${(v / total) * 100}%` }} title={`${name}: ${pct(v / total, 0)}`}>
+      <div className={cn("flex items-center overflow-hidden rounded-[4px] px-2 text-xs font-bold", cls)} style={{ width: `${(v / total) * 100}%` }} >
         {v / total >= 0.12 && pct(v / total, 0)}
       </div>
     );
   return (
     <div className="flex h-7 gap-0.5" role="img" aria-label={`${title}: ads ${pct(ads / total, 0)}, organic ${pct(organic / total, 0)}`}>
-      {part(ads, cn(ADS, "text-navy-900"), "Ads")}
-      {part(organic, cn(ORGANIC, "text-white"), "Organic")}
+      {part(ads, cn(ADS, "text-navy-900"))}
+      {part(organic, cn(ORGANIC, "text-white"))}
     </div>
   );
 }
