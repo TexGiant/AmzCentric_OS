@@ -83,7 +83,7 @@ export default async function SellerCentralPage({ searchParams }: { searchParams
         title="Seller Central"
         subtitle="Connect Seller Central (Selling Partner API) so Stock & Prime can show FBA stock by region, shipments by state and fast-delivery share. Read-only."
         right={(Object.keys(SP_REGIONS) as SpRegion[]).map((r) => (
-          <a key={r} href={`/api/spapi/authorize?region=${r}`} className={r === "NA" ? buttonClass.primary : buttonClass.secondary}>
+          <a key={r} href={`/api/spapi/authorize?region=${r}`} target="_blank" rel="noopener noreferrer" className={r === "NA" ? buttonClass.primary : buttonClass.secondary}>
             <Store className="size-4" strokeWidth={1.5} /> Connect {r}
           </a>
         ))}
