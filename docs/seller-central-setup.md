@@ -52,7 +52,7 @@ After the developer profile is approved, in the Solution Provider Portal choose 
 
 Until the app is listed in the Selling Partner Appstore it is a public *unlisted* app: Amazon allows it at most 25 seller authorizations, and it stays in Draft, so keep `SPAPI_DRAFT_APP=true` (below).
 
-**Without the Brand Analytics role** (Amazon can grant the other roles first): create the app with the roles you have and add Brand Analytics later. Everything else works. The two Brand Analytics reports (Search Catalog Performance, Sales & Traffic) fail with an access error, show as red "failed" on Settings → Seller Central, and the daily run asks for them again; they don't hold up the other reports. The **Fast delivery in search** card and the organic side of the **Funnel** page stay empty until the role is granted. To get it, the public website has to meet Amazon's [website guidelines](https://developer-docs.amazon.com/sp-api/docs/website-guidelines) (a page describing the app's seller-facing features for the roles you ask for, and pricing), then you resubmit the developer profile.
+**Without the Brand Analytics role** (Amazon can grant the other roles first): create the app with the roles you have and add Brand Analytics later. Everything else works. The two Brand Analytics reports (Search Catalog Performance, Sales & Traffic) are only requested when `SPAPI_BRAND_ANALYTICS=true` is set (below); without the role they would only fail and use up the seller's report quota. Once Amazon grants the role, set it in Vercel, redeploy, and press **Sync now** on Settings → Seller Central. The **Fast delivery in search** card and the organic side of the **Funnel** page stay empty until the role is granted. To get it, the public website has to meet Amazon's [website guidelines](https://developer-docs.amazon.com/sp-api/docs/website-guidelines) (a page describing the app's seller-facing features for the roles you ask for, and pricing), then you resubmit the developer profile.
 
 Amazon deactivates an app that makes no successful call for 90 days, for good. The daily sync keeps it active once a seller is connected, so connect the first one soon after creating the app.
 
@@ -66,6 +66,7 @@ Project → Settings → Environment Variables (Production), then **Redeploy**:
 | `SPAPI_LWA_CLIENT_ID` | LWA client ID |
 | `SPAPI_LWA_CLIENT_SECRET` | LWA client secret |
 | `SPAPI_DRAFT_APP` | `true` while the app is in Draft (remove once Amazon publishes it) |
+| `SPAPI_BRAND_ANALYTICS` | `true` once Amazon has granted the Brand Analytics role; leave it unset until then |
 
 Never paste these values into chat, email, GitHub or the docs.
 
@@ -84,8 +85,8 @@ Run these in the Supabase SQL editor, in order, if they haven't been run yet (bo
    - the last 3 days of stock by FC
    - reserved inventory
    - the last 28 days of shipments
-   - the last 6 weeks of search data (Brand Analytics)
-   - Sales & Traffic by ASIN (Brand Analytics), 4 days per run, newest first, until the last 30 days are filled
+   - with `SPAPI_BRAND_ANALYTICS=true`: the last 6 weeks of search data
+   - with `SPAPI_BRAND_ANALYTICS=true`: Sales & Traffic by ASIN, 4 days per run, newest first, until the last 30 days are filled
 
    Stock and shipments show on the brand's **Stock & Prime** page within an hour or two.
 
@@ -95,8 +96,8 @@ Run these in the Supabase SQL editor, in order, if they haven't been run yet (bo
   - yesterday's stock by fulfillment center
   - today's reserved inventory
   - the last 28 days of shipments by state (once a day; Amazon allows 12 of these every 8 hours)
-  - last week's Search Catalog Performance (Sunday–Saturday)
-  - up to 4 missing days of Sales & Traffic by ASIN, within the last 30 days
+  - with `SPAPI_BRAND_ANALYTICS=true`: last week's Search Catalog Performance (Sunday–Saturday)
+  - with `SPAPI_BRAND_ANALYTICS=true`: up to 4 missing days of Sales & Traffic by ASIN, within the last 30 days
 - **Every 30 minutes** (`/api/cron/seller-central-poll`) it downloads finished reports.
 - Settings → Seller Central shows each brand's last report status, and **Sync now** (admins) runs both steps immediately.
 

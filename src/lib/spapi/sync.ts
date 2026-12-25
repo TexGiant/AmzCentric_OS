@@ -46,6 +46,38 @@ async function links(brands?: string[]): Promise<Link[]> {
   }));
 }
 
+/**
+ * Search Catalog Performance and Sales & Traffic need the Brand Analytics role. Amazon can approve an
+ * app without it; then every request fails and uses up the seller's report quota (a burst of 15), so
+ * they're only requested once SPAPI_BRAND_ANALYTICS=true says the role has been granted.
+ */
+export const BRAND_ANALYTICS_REPORTS: readonly string[] = [REPORT.searchCatalog, REPORT.salesTraffic];
+export const brandAnalyticsEnabled = () => process.env.SPAPI_BRAND_ANALYTICS === "true";
+
+export type PlannedReport = { type: string; start: string | null; end: string | null; options?: Record<string, string>; times?: [string, string] };
+
+/** The reports one linked brand needs for `today` (newest first where it matters). */
+export function planReports(today: string, opts: { backfill?: boolean; brandAnalytics: boolean }): PlannedReport[] {
+  const yesterday = addDays(today, -1);
+  const want: PlannedReport[] = [];
+  const ledgerDays = opts.backfill ? [3, 2, 1].map((n) => addDays(today, -n)) : [yesterday];
+  for (const d of ledgerDays) want.push({ type: REPORT.ledger, start: d, end: d, options: { aggregateByLocation: "FC", aggregatedByTimePeriod: "DAILY" }, times: [day(d), day(d, true)] });
+  want.push({ type: REPORT.reserved, start: today, end: today });
+  // Max one month per shipments report, and Amazon allows 12 requests per 8 hours: one 28-day window a day.
+  want.push({ type: REPORT.shipments, start: addDays(today, -28), end: yesterday, times: [day(addDays(today, -28)), day(yesterday, true)] });
+  if (!opts.brandAnalytics) return want;
+  // Sales & Traffic by child ASIN: the ASIN rows cover the whole window, so ask for one day per report.
+  for (const d of Array.from({ length: TRAFFIC_DAYS }, (_, i) => addDays(today, -(i + 1))))
+    want.push({ type: REPORT.salesTraffic, start: d, end: d, options: { dateGranularity: "DAY", asinGranularity: "CHILD" }, times: [day(d), day(d, true)] });
+  const weeks = opts.backfill ? 6 : 1;
+  let w = lastFullWeek(today);
+  for (let i = 0; i < weeks; i++) {
+    want.push({ type: REPORT.searchCatalog, start: w.start, end: w.end, options: { reportPeriod: "WEEK" }, times: [w.start, w.end] });
+    w = { start: addDays(w.start, -7), end: addDays(w.end, -7) };
+  }
+  return want;
+}
+
 export type RequestResult = { requested: number; skipped: number; errors: string[] };
 
 /**
@@ -55,26 +87,12 @@ export type RequestResult = { requested: number; skipped: number; errors: string
 export async function requestSellerReports(opts: { brands?: string[]; backfill?: boolean; today?: string } = {}): Promise<RequestResult> {
   const db = createAdminClient();
   const today = opts.today ?? todayUtc();
-  const yesterday = addDays(today, -1);
   const result: RequestResult = { requested: 0, skipped: 0, errors: [] };
 
-  for (const l of await links(opts.brands)) {
-    const want: Array<{ type: string; start: string | null; end: string | null; options?: Record<string, string>; times?: [string, string] }> = [];
-    const ledgerDays = opts.backfill ? [3, 2, 1].map((n) => addDays(today, -n)) : [yesterday];
-    for (const d of ledgerDays) want.push({ type: REPORT.ledger, start: d, end: d, options: { aggregateByLocation: "FC", aggregatedByTimePeriod: "DAILY" }, times: [day(d), day(d, true)] });
-    want.push({ type: REPORT.reserved, start: today, end: today });
-    // Max one month per shipments report, and Amazon allows 12 requests per 8 hours: one 28-day window a day.
-    want.push({ type: REPORT.shipments, start: addDays(today, -28), end: yesterday, times: [day(addDays(today, -28)), day(yesterday, true)] });
-    // Sales & Traffic by child ASIN: the ASIN rows cover the whole window, so ask for one day per report.
-    for (const d of Array.from({ length: TRAFFIC_DAYS }, (_, i) => addDays(today, -(i + 1))))
-      want.push({ type: REPORT.salesTraffic, start: d, end: d, options: { dateGranularity: "DAY", asinGranularity: "CHILD" }, times: [day(d), day(d, true)] });
-    const weeks = opts.backfill ? 6 : 1;
-    let w = lastFullWeek(today);
-    for (let i = 0; i < weeks; i++) {
-      want.push({ type: REPORT.searchCatalog, start: w.start, end: w.end, options: { reportPeriod: "WEEK" }, times: [w.start, w.end] });
-      w = { start: addDays(w.start, -7), end: addDays(w.end, -7) };
-    }
+  const brandAnalytics = brandAnalyticsEnabled();
 
+  for (const l of await links(opts.brands)) {
+    const want = planReports(today, { backfill: opts.backfill, brandAnalytics });
     let trafficAsked = 0;
     for (const r of want) {
       if (r.type === REPORT.salesTraffic && trafficAsked >= TRAFFIC_PER_RUN) continue;
