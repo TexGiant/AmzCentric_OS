@@ -8,7 +8,10 @@ import { ACTION_CATEGORIES, type ActionCategory, type Brand, type DataSource, ty
 import { addDays, daysInMonth, eachDay, hourInTz, monthStart, todayInTz } from "@/lib/dates";
 import { isDemoMode } from "@/lib/env";
 import { attentionItems, salesDriver } from "@/lib/insights";
-import { acos, change, cpc, ctr, cvr, roas, sum, type Totals } from "@/lib/metrics";
+import { acos, change, cpc, ctr, cvr, roas, sum, tacos, type Totals } from "@/lib/metrics";
+import { withProductSales } from "@/lib/sales/products";
+import { dayFromHours } from "@/lib/sales/rules";
+import { organicSales } from "@/lib/sales/view";
 import type { McpUser } from "@/lib/oauth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { registerMeetingTools } from "@/lib/mcp/meeting-tools";
@@ -27,7 +30,7 @@ const INSTRUCTIONS = `AmzCentric OS holds Amazon Advertising data (Sponsored Pro
 - Money is in the marketplace currency (USD for US). Percent fields end in _pct and are already multiplied by 100.
 - "Today" and hourly data come from Amazon Marketing Stream, refreshed every 10 minutes and typically 1–2 hours behind the Amazon Ads console. Yesterday and earlier come from Amazon's daily reports and are exact once the report lands; if yesterday's report hasn't arrived, the overview marks it preliminary.
 - Dates are in the marketplace timezone (Pacific for US). Sales use Amazon's attribution: 7-day for Sponsored Products, 14-day for Sponsored Brands and Display.
-- Total sales and TACOS are not available yet (they need SP-API); sales here are ad-attributed.
+- "sales" is always ad-attributed. total_sales (everything ordered, ads + organic, before refunds), organic_sales and tacos_pct come from Seller Central and appear only when every day of the period has them; if they are absent, say total sales aren't available, never that they are zero. organic_sales = total − ad-attributed, so it is an estimate: ads are credited with sales up to 7–14 days after the click. Campaigns and search terms have ad sales only.
 - log_action writes to the team's Action Log under the signed-in user's name. Only call it for a change that was actually made (or is being made) in Amazon, one change per entry, with numbers in the description (e.g. "Raised exact bids +15% on top 5 keywords"). Confirm with the user before logging if they haven't explicitly asked you to log it.
 - Meetings & tasks: after a weekly brand call, save_meeting_notes stores the notes on the brand's Meetings tab. Pass the summary, insights and tasks you extracted (call list_tasks first so you don't duplicate open tasks, and pass completed_task_ids for tasks the call says are finished). list_tasks / create_task / update_task manage the team's to-dos; owner "me" is the signed-in teammate, and a teammate's name or email assigns it to them (they get an email; list_assignees shows who the signed-in teammate can assign to). get_task shows a task's conversation; comment_on_task replies on it (@name notifies a teammate).
 - Access follows the signed-in teammate's roles and brands in AmzCentric OS: list_brands shows only their brands, and tools their role doesn't include aren't available. If a brand or tool is missing, they need an admin to grant it in Settings → Team.
@@ -49,6 +52,7 @@ function metrics(t: Totals) {
     cpc: r2(cpc(t)),
     ctr_pct: p2(ctr(t)),
     cvr_pct: p2(cvr(t)),
+    ...(t.totalSales == null ? {} : { total_sales: r2(t.totalSales), organic_sales: r2(organicSales(t)), tacos_pct: p2(tacos(t)) }),
   };
 }
 
@@ -56,6 +60,9 @@ function changes(now: Totals, prev: Totals) {
   return {
     spend_change_pct: p2(change(now.cost, prev.cost)),
     sales_change_pct: p2(change(now.sales, prev.sales)),
+    ...(now.totalSales == null || prev.totalSales == null
+      ? {}
+      : { total_sales_change_pct: p2(change(now.totalSales, prev.totalSales)), organic_sales_change_pct: p2(change(organicSales(now), organicSales(prev))) }),
     acos_change_pct: p2(change(acos(now), acos(prev))),
     clicks_change_pct: p2(change(now.clicks, prev.clicks)),
     cvr_change_pct: p2(change(cvr(now), cvr(prev))),
@@ -232,17 +239,21 @@ export function buildMcpServer(user: McpUser, access: Access) {
       const b = await brandOf(brand);
       const { status, today, yesterday } = await clock(b.slug);
       const from = addDays(yesterday, -59);
-      const [reported, hourlyToday, hourlyYesterday, cNow, cPrev, goal] = await Promise.all([
+      const [reported, hourlyToday, hourlyYesterday, cNow, cPrev, goal, soldByHour] = await Promise.all([
         ds.brandDaily(b.slug, from, yesterday),
         ds.hourly(b.slug, today),
         ds.hourly(b.slug, yesterday),
         ds.campaigns(b.slug, addDays(yesterday, -6), yesterday),
         ds.campaigns(b.slug, addDays(yesterday, -13), addDays(yesterday, -7)),
         ds.goal(b.slug, monthStart(yesterday)),
+        ds.hourlySales(b.slug, yesterday, yesterday).catch((e: unknown) => {
+          console.error(`connector: hourly total sales for ${b.slug} failed`, e);
+          return [];
+        }),
       ]);
       const byDate = new Map(reported.map((d) => [d.date, d]));
       const preliminary = !byDate.has(yesterday);
-      if (preliminary) byDate.set(yesterday, { date: yesterday, ...sum(hourlyYesterday.map((h) => ({ ...h, units: 0 }))), totalSales: null });
+      if (preliminary) byDate.set(yesterday, { date: yesterday, ...sum(hourlyYesterday.map((h) => ({ ...h, units: 0 }))), totalSales: dayFromHours(soldByHour, yesterday) });
       const daily: DailyPoint[] = eachDay(from, yesterday).map(
         (date) => byDate.get(date) ?? { date, impressions: 0, clicks: 0, cost: 0, sales: 0, orders: 0, units: 0, totalSales: null },
       );
@@ -376,7 +387,7 @@ export function buildMcpServer(user: McpUser, access: Access) {
     "get_products",
     {
       title: "Products",
-      description: "Advertised ASINs (Sponsored Products) for a brand over the last N days, with change vs the prior N days.",
+      description: "A brand's products over the last N days, with change vs the prior N days: Sponsored Products ad figures plus, when read from Seller Central, total_sales, organic_sales and tacos_pct. Products that sold without ads are included.",
       inputSchema: { brand: brandArg, days: daysArg },
       annotations: READ,
     },
@@ -385,14 +396,21 @@ export function buildMcpServer(user: McpUser, access: Access) {
       const { through: yesterday } = await clock(b.slug);
       const days = a.days ?? 30;
       const from = addDays(yesterday, -(days - 1));
-      const [now, prev] = await Promise.all([ds.products(b.slug, from, yesterday), ds.products(b.slug, addDays(from, -days), addDays(from, -1))]);
+      const [adsNow, adsPrev, soldNow, soldPrev] = await Promise.all([
+        ds.products(b.slug, from, yesterday),
+        ds.products(b.slug, addDays(from, -days), addDays(from, -1)),
+        ds.productSales(b.slug, from, yesterday),
+        ds.productSales(b.slug, addDays(from, -days), addDays(from, -1)),
+      ]);
+      const now = withProductSales(adsNow, soldNow);
+      const prev = withProductSales(adsPrev, soldPrev);
       const prevBy = new Map(prev.map((p) => [p.asin, p]));
       return {
         brand: b.name,
         from,
         to: yesterday,
         products: now
-          .sort((x, y) => y.sales - x.sales)
+          .sort((x, y) => (y.totalSales ?? y.sales) - (x.totalSales ?? x.sales))
           .map((p) => {
             const before = prevBy.get(p.asin);
             return { asin: p.asin, sku: p.sku, ...metrics(p), ...(before ? changes(p, before) : {}) };
@@ -560,7 +578,7 @@ export function buildMcpServer(user: McpUser, access: Access) {
     {
       title: "Daily / weekly / monthly report",
       description:
-        "The team's reporting sheet for a brand, one row per day, week or month: total orders, PPC orders, organic orders, total sales, PPC sales, PPC spend, clicks, organic ratio, PPC ratio, TACOS, ACOS, avg CPC, PPC CVR, plus a total. Total orders / total sales and everything derived from them are null until SP-API is connected. The newest period can be partial.",
+        "The team's reporting sheet for a brand, one row per day, week or month: total orders, PPC orders, organic orders, total sales, PPC sales, organic sales, PPC spend, clicks, organic ratio, PPC ratio, TACOS, ACOS, avg CPC, PPC CVR, plus a total. Total orders / total sales and everything derived from them are null for a period where a day of Seller Central data is missing. The newest period can be partial.",
       inputSchema: {
         brand: brandArg,
         period: z.enum(["daily", "weekly", "monthly"]).optional().describe("Default weekly"),
@@ -584,6 +602,7 @@ export function buildMcpServer(user: McpUser, access: Access) {
         organic_orders: m.organicOrders,
         total_sales: r2(m.totalSales),
         ppc_sales: r2(m.ppcSales),
+        organic_sales: r2(m.organicSales),
         ppc_spend: r2(m.ppcSpend),
         clicks: m.clicks,
         organic_ratio_pct: p2(m.organicRatio),
@@ -624,8 +643,8 @@ export function buildMcpServer(user: McpUser, access: Access) {
       const [goal, daily] = await Promise.all([ds.goal(b.slug, month), elapsed ? ds.brandDaily(b.slug, month, through) : Promise.resolve([])]);
       const mtd = sum(daily);
       // Same basis as the Goals page: total sales when SP-API provides them, else ad sales.
-      const hasTotal = daily.some((d) => d.totalSales != null);
-      const salesActual = hasTotal ? (mtd.totalSales ?? 0) : mtd.sales;
+      const hasTotal = mtd.totalSales != null;
+      const salesActual = mtd.totalSales ?? mtd.sales;
       const projSales = elapsed ? (salesActual / elapsed) * dim : null;
       const projSpend = elapsed ? (mtd.cost / elapsed) * dim : null;
       const pace = (actual: number, target: number | null | undefined) => (target && elapsed ? p2(actual / ((target * elapsed) / dim)) : null);

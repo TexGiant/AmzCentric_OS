@@ -1,4 +1,5 @@
 import type { Totals } from "@/lib/metrics";
+import type { HourSales, SalesStatus } from "@/lib/sales/rules";
 
 export type Brand = { slug: string; name: string; profileCount: number; countries: string[] };
 
@@ -21,6 +22,9 @@ export type SearchTermRow = Totals & {
 };
 
 export type ProductRow = Totals & { asin: string; sku: string | null };
+
+/** Everything sold of one product (ads + organic), from Seller Central. */
+export type ProductSales = { asin: string; totalSales: number; totalOrders: number; totalUnits: number };
 
 export type HourPoint = { hour: number; impressions: number; clicks: number; cost: number; sales: number; orders: number };
 
@@ -56,6 +60,8 @@ export type BrandStatus = {
   spApiConnected: boolean;
   /** Marketplace timezone of the brand's profiles — "today" means today there. */
   timezone: string;
+  /** Whether total (and so organic) sales are available, and why not. */
+  sales: SalesStatus;
 };
 
 export interface DataSource {
@@ -65,7 +71,11 @@ export interface DataSource {
   campaigns(brand: string, from: string, to: string): Promise<CampaignRow[]>;
   searchTerms(brand: string, from: string, to: string): Promise<SearchTermRow[]>;
   products(brand: string, from: string, to: string): Promise<ProductRow[]>;
+  /** Total sales by product, for products read from Seller Central for the whole period. */
+  productSales(brand: string, from: string, to: string): Promise<ProductSales[]>;
   hourly(brand: string, day: string): Promise<HourPoint[]>;
+  /** Total sales by finished hour; empty when the brand has no totals. */
+  hourlySales(brand: string, from: string, to: string): Promise<HourSales[]>;
   window(brand: string, campaignId: string | null, from: string, to: string): Promise<Totals>;
   actions(brand: string, limit?: number): Promise<ActionEntry[]>;
   goal(brand: string, month: string): Promise<Goal | null>;

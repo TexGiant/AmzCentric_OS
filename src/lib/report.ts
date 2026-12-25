@@ -1,6 +1,7 @@
 import type { DailyPoint } from "@/lib/data/types";
 import { addDays, daysBetween, monthStart, shortDate } from "@/lib/dates";
 import { sum, type Totals } from "@/lib/metrics";
+import { organicSales } from "@/lib/sales/view";
 
 /*
  * The Reports tab: the team's weekly sheet, by day, week or month.
@@ -69,6 +70,7 @@ export type ReportRow = {
   organicOrders: number | null;
   totalSales: number | null;
   ppcSales: number;
+  organicSales: number | null;
   ppcSpend: number;
   clicks: number;
   impressions: number;
@@ -94,6 +96,7 @@ export function reportMetrics(t: Totals, spApiComplete: boolean) {
     organicOrders,
     totalSales,
     ppcSales: t.sales,
+    organicSales: organicSales({ sales: t.sales, totalSales }),
     ppcSpend: t.cost,
     clicks: t.clicks,
     impressions: t.impressions,

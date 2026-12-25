@@ -1,8 +1,10 @@
 import "server-only";
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { requirePerm } from "@/lib/access";
 import { data } from "@/lib/data";
 import type { Perm } from "@/lib/rbac";
+import { SALES_VIEW_COOKIE, parseSalesView, type SalesView } from "@/lib/sales/view";
 import { addDays, customRange, resolveRange, shortDate, todayInTz, type Range } from "@/lib/dates";
 
 export type SearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -55,6 +57,11 @@ export async function brandRange(
   const r = picked ?? resolveRange(raw, fallback, c.through);
   // A custom range that ends before the latest day isn't "pending" — it's what was asked for.
   return { ...r, pending: picked && r.to < c.through ? null : c.pending, through: c.through };
+}
+
+/** The person's Total / Ad / Organic choice (the switch saves it in a cookie). */
+export async function chosenSalesView(): Promise<SalesView> {
+  return parseSalesView((await cookies()).get(SALES_VIEW_COOKIE)?.value);
 }
 
 /** The ?from=&to= params, for pages that support a custom range. */

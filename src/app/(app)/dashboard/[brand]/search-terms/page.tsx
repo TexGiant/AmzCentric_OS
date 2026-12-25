@@ -70,7 +70,7 @@ export default async function SearchTermsPage({ params, searchParams }: { params
             { key: "clicks", label: "Clicks", format: "int" },
             { key: "cost", label: "Spend", format: "money2" },
             { key: "orders", label: "Orders", format: "int" },
-            { key: "sales", label: "Sales", format: "money" },
+            { key: "sales", label: "Ad sales", format: "money" },
             { key: "acos", label: "ACOS", format: "pct" },
             { key: "cvr", label: "CVR", format: "pct" },
           ]}
