@@ -17,6 +17,10 @@ export type FormState = { ok?: boolean; error?: string; message?: string };
 const NO: FormState = { error: "You don't have access to do that." };
 const DEMO: FormState = { error: "Demo mode: connect Supabase and Seller Central to save this." };
 const str = (form: FormData, k: string) => String(form.get(k) ?? "").trim();
+/** The settings page's functions stop at 60 s; finish well before, or the browser gets no answer and the page crashes. */
+const REQUEST_MS = 20_000;
+const POLL_MS = 40_000;
+const postponedNote = (n: number) => `${n} more couldn't be requested yet (Amazon allows about one new report a minute once its limit is reached)`;
 const MARKETPLACE = /^[A-Z0-9]{10,16}$/;
 
 function refresh() {
@@ -31,6 +35,7 @@ async function admin() {
 
 /** Link a brand to a connected seller account + marketplace (or unlink). Linking queues a first backfill. */
 export async function linkBrandAction(_: FormState, form: FormData): Promise<FormState> {
+  const started = Date.now();
   const a = await admin();
   if (!a) return NO;
   if (isDemoMode()) return DEMO;
@@ -51,8 +56,9 @@ export async function linkBrandAction(_: FormState, form: FormData): Promise<For
   await audit({ action: "seller.link", actor: a, brand, detail: { account, marketplace } });
   let note = "";
   if (spConfigured()) {
-    const r = await requestSellerReports({ brands: [brand], backfill: true });
+    const r = await requestSellerReports({ brands: [brand], backfill: true, deadline: started + REQUEST_MS });
     note = r.errors.length ? ` First reports couldn't be requested: ${r.errors[0]}` : ` Requested ${r.requested} reports; data appears within an hour or two.`;
+    if (r.postponed) note += ` ${postponedNote(r.postponed)}: press Save again in about 15 minutes.`;
   }
   refresh();
   return { ok: true, message: `Linked.${note}` };
@@ -81,18 +87,20 @@ export async function disconnectSellerAction(form: FormData): Promise<void> {
 
 /** Request today's reports and collect any finished ones now, instead of waiting for the crons. */
 export async function syncSellerNowAction(_: FormState, form: FormData): Promise<FormState> {
+  const started = Date.now();
   const a = await admin();
   if (!a) return NO;
   if (isDemoMode()) return { ok: true, message: "Demo mode: syncing runs against Seller Central only when connected." };
   if (!spConfigured()) return { error: "The SP-API app isn't set up yet (SPAPI_APP_ID, SPAPI_LWA_CLIENT_ID, SPAPI_LWA_CLIENT_SECRET in Vercel)." };
   const brand = str(form, "brand") || undefined;
-  const req = await requestSellerReports({ brands: brand ? [brand] : undefined });
-  const poll = await pollSellerReports({ brands: brand ? [brand] : undefined, deadline: Date.now() + 45_000 });
+  const req = await requestSellerReports({ brands: brand ? [brand] : undefined, deadline: started + REQUEST_MS });
+  const poll = await pollSellerReports({ brands: brand ? [brand] : undefined, deadline: started + POLL_MS });
   await audit({ action: "seller.sync", actor: a, brand: brand ?? null, detail: { requested: req.requested, stored: poll.stored } });
   refresh();
+  const later = req.postponed ? ` ${postponedNote(req.postponed)}: press Sync now again in about 15 minutes.` : "";
   const errs = [...req.errors, ...poll.errors];
-  if (errs.length) return { error: `Requested ${req.requested}, stored ${poll.stored} rows; ${errs.length} problem(s): ${errs[0]}` };
-  return { ok: true, message: `Requested ${req.requested} report(s), stored ${poll.stored} rows, ${poll.waiting} still processing at Amazon (collected every 30 minutes).` };
+  if (errs.length) return { error: `Requested ${req.requested}, stored ${poll.stored} rows; ${errs.length} problem(s): ${errs[0]}.${later}` };
+  return { ok: true, message: `Requested ${req.requested} report(s), stored ${poll.stored} rows, ${poll.waiting} still processing at Amazon (collected every 30 minutes).${later}` };
 }
 
 /** Correct a fulfillment center's location (the airport-code guess can be off, or the code unknown). */

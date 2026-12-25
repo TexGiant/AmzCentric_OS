@@ -1,6 +1,6 @@
 import "server-only";
 import { addDays, todayUtc } from "@/lib/dates";
-import { createReport, getReport, getReportDocument, SpApiError, type SpAccount } from "@/lib/spapi/client";
+import { createReport, getReport, getReportDocument, MAX_RETRY_WAIT_MS, SpApiError, type SpAccount } from "@/lib/spapi/client";
 import { parseSalesTraffic } from "@/lib/funnel/rules";
 import { lastFullWeek, parseLedger, parseReserved, parseSearchCatalog, parseShipments } from "@/lib/stock/rules";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -46,17 +46,22 @@ async function links(brands?: string[]): Promise<Link[]> {
   }));
 }
 
-export type RequestResult = { requested: number; skipped: number; errors: string[] };
+/** `postponed`: reports not asked for because Amazon's request limit or the deadline was reached. */
+export type RequestResult = { requested: number; skipped: number; postponed: number; errors: string[] };
 
 /**
  * Queue today's reports for every linked brand (or the given ones). Skips anything already
  * requested or stored for the same window. `backfill` also asks for the last few days / weeks.
+ * Once Amazon throttles a seller account, or `deadline` (ms since epoch) passes, the rest is
+ * postponed: nothing is stored for those reports, so the next run asks for them again.
  */
-export async function requestSellerReports(opts: { brands?: string[]; backfill?: boolean; today?: string } = {}): Promise<RequestResult> {
+export async function requestSellerReports(opts: { brands?: string[]; backfill?: boolean; today?: string; deadline?: number } = {}): Promise<RequestResult> {
   const db = createAdminClient();
   const today = opts.today ?? todayUtc();
   const yesterday = addDays(today, -1);
-  const result: RequestResult = { requested: 0, skipped: 0, errors: [] };
+  const result: RequestResult = { requested: 0, skipped: 0, postponed: 0, errors: [] };
+  const throttled = new Set<string>();
+  const outOfTime = () => !!opts.deadline && Date.now() >= opts.deadline;
 
   for (const l of await links(opts.brands)) {
     const want: Array<{ type: string; start: string | null; end: string | null; options?: Record<string, string>; times?: [string, string] }> = [];
@@ -78,6 +83,11 @@ export async function requestSellerReports(opts: { brands?: string[]; backfill?:
     let trafficAsked = 0;
     for (const r of want) {
       if (r.type === REPORT.salesTraffic && trafficAsked >= TRAFFIC_PER_RUN) continue;
+      if (outOfTime()) {
+        result.postponed++;
+        if (r.type === REPORT.salesTraffic) trafficAsked++;
+        continue;
+      }
       const { data: existing } = await db
         .from("sp_report_jobs")
         .select("id")
@@ -91,16 +101,28 @@ export async function requestSellerReports(opts: { brands?: string[]; backfill?:
         continue;
       }
       if (r.type === REPORT.salesTraffic) trafficAsked++;
+      if (throttled.has(l.account.id)) {
+        result.postponed++;
+        continue;
+      }
       try {
-        const reportId = await createReport(l.account, {
+        const spec = {
           reportType: r.type,
           marketplaceIds: [l.marketplace_id],
           ...(r.times ? { dataStartTime: r.times[0], dataEndTime: r.times[1] } : {}),
           ...(r.options ? { reportOptions: r.options } : {}),
-        });
+        };
+        const reportId = await createReport(l.account, spec, opts.deadline);
         await db.from("sp_report_jobs").insert({ brand_slug: l.brand_slug, report_type: r.type, data_start: r.start, data_end: r.end, report_id: reportId, status: "requested" });
         result.requested++;
       } catch (e) {
+        const limited = e instanceof SpApiError && e.status === 429;
+        if (limited || outOfTime()) {
+          console.warn("seller report request postponed", l.brand_slug, r.type, e);
+          if (limited) throttled.add(l.account.id);
+          result.postponed++;
+          continue;
+        }
         const msg = e instanceof SpApiError ? `${e.message}: ${e.body.slice(0, 300)}` : e instanceof Error ? e.message : String(e);
         console.error("seller report request failed", l.brand_slug, r.type, e);
         result.errors.push(`${l.brand_slug} ${r.type}: ${msg}`);
@@ -130,7 +152,7 @@ export async function pollSellerReports(opts: { deadline?: number; brands?: stri
     if (!account) continue;
     result.checked++;
     try {
-      const rep = await getReport(account, job.report_id!);
+      const rep = await getReport(account, job.report_id!, opts.deadline);
       if (rep.processingStatus === "IN_QUEUE" || rep.processingStatus === "IN_PROGRESS") {
         result.waiting++;
         if (job.status !== "processing") await db.from("sp_report_jobs").update({ status: "processing" }).eq("id", job.id);
@@ -142,7 +164,7 @@ export async function pollSellerReports(opts: { deadline?: number; brands?: stri
         result.failed++;
         continue;
       }
-      const text = await getReportDocument(account, rep.reportDocumentId);
+      const text = await getReportDocument(account, rep.reportDocumentId, opts.deadline);
       const saved = await storeReport(job, text);
       await db
         .from("sp_report_jobs")
@@ -150,6 +172,13 @@ export async function pollSellerReports(opts: { deadline?: number; brands?: stri
         .eq("id", job.id);
       result.stored += saved;
     } catch (e) {
+      const cutShort = !!opts.deadline && Date.now() + MAX_RETRY_WAIT_MS >= opts.deadline && e instanceof SpApiError && (e.status === 429 || e.status >= 500);
+      if (cutShort || (e instanceof Error && e.name === "TimeoutError")) {
+        // Our deadline ended the call or its retries, not a bad report: leave the job open for the next poll.
+        console.warn("seller report poll ran out of time", job.id);
+        result.waiting++;
+        break;
+      }
       const msg = e instanceof SpApiError ? `${e.message}: ${e.body.slice(0, 300)}` : e instanceof Error ? e.message : String(e);
       console.error("seller report poll failed", job.id, e);
       result.errors.push(`${job.brand_slug} ${job.report_type}: ${msg}`);

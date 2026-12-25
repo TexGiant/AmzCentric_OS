@@ -6,6 +6,9 @@ import { PendingButton } from "@/components/settings-forms";
 import { Pill, buttonClass, cn, inputClass, labelClass, selectClass, type Tone } from "@/components/ui";
 import { CHANGE_STATUS_LABELS, SKIP_LABELS, SKIP_REASONS, suggestEntry, type AdChange, type ChangeStatus } from "@/lib/changes/rules";
 import { ACTION_CATEGORIES, type ActionCategory } from "@/lib/data/types";
+import { keepPage } from "@/lib/keep-page";
+
+const syncChangesNow = keepPage(syncChangesNowAction);
 
 export type ChangeItem = Pick<AdChange, "id" | "entityType" | "changeType" | "previousValue" | "newValue" | "metadata" | "campaignId" | "changeDate" | "changedAt"> & {
   campaignName: string | null;
@@ -219,7 +222,7 @@ function SkipForm({ brand, chosen, onDone }: { brand: string; chosen: ChangeItem
 }
 
 export function SyncNowForm({ brand }: { brand: string }) {
-  const [state, action] = useActionState(syncChangesNowAction, {});
+  const [state, action] = useActionState(syncChangesNow, {});
   return (
     <form action={action} className="flex flex-wrap items-center gap-3">
       <input type="hidden" name="brand" value={brand} />
