@@ -232,3 +232,30 @@ export function HourlyClicksChart({ data }: { data: Array<{ hour: number; clicks
     </div>
   );
 }
+
+/** One product's rate over time next to the brand's (each point covers `date` to `to`). */
+export function RateTrendChart({ data, digits }: { data: Array<{ date: string; to: string; product: number | null; brand: number | null }>; digits: number }) {
+  const span = (d: string) => {
+    const to = data.find((x) => x.date === d)?.to;
+    return to && to !== d ? `${shortDate(d)} – ${shortDate(to)}` : shortDate(d);
+  };
+  return (
+    <>
+      <div className="px-2 pb-2">
+        <Legend items={[{ label: "This product", color: NAVY }, { label: "Brand average", color: "#94a3b8", dashed: true }]} />
+      </div>
+      <div className="h-56 w-full">
+        <ResponsiveContainer>
+          <ComposedChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
+            <CartesianGrid vertical={false} stroke={GRID} />
+            <XAxis dataKey="date" tickFormatter={shortDate} tick={AXIS} axisLine={false} tickLine={false} minTickGap={28} />
+            <YAxis domain={[0, "auto"]} tickFormatter={(v: number) => `${(v * 100).toFixed(digits)}%`} tick={AXIS} axisLine={false} tickLine={false} width={50} />
+            <Tooltip content={<ChartTooltip labelFormat={span} valueFormat={(_, v) => `${(v * 100).toFixed(digits)}%`} />} />
+            <Line dataKey="brand" name="Brand average" stroke="#94a3b8" strokeWidth={1.5} strokeDasharray="6 4" dot={false} type="linear" />
+            <Line dataKey="product" name="This product" stroke={NAVY} strokeWidth={2} dot={{ r: 4, fill: NAVY, stroke: "#fff", strokeWidth: 2 }} type="linear" />
+          </ComposedChart>
+        </ResponsiveContainer>
+      </div>
+    </>
+  );
+}
