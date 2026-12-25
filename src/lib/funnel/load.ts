@@ -22,6 +22,7 @@ import {
   type Leak,
 } from "@/lib/funnel/rules";
 import type { TipContext } from "@/lib/funnel/tips";
+import { pickInfo, productLabel, type ProductLabel } from "@/lib/products/rules";
 import { funnelData } from "@/lib/funnel/store";
 
 /** Everything the funnel pages show for one brand and range (callers check access to the brand first). */
@@ -29,6 +30,7 @@ import { funnelData } from "@/lib/funnel/store";
 export type ProductFunnel = {
   asin: string;
   name: string;
+  label: ProductLabel;
   input: FunnelInput;
   funnel: Funnel;
   journey: Journey;
@@ -53,12 +55,16 @@ export const loadFunnel = cache(async (slug: string, from: string, to: string) =
   );
   const weekFrom = weekStarts[0] ?? null;
   const weekTo = weekStarts.length ? addDays(weekStarts.at(-1)!, 6) : null;
-  const [ads, adsWeeks] = await Promise.all([
+  const [ads, adsWeeks, info, brands] = await Promise.all([
     data().products(slug, from, to),
     weekFrom && weekTo ? data().products(slug, weekFrom, weekTo) : Promise.resolve([]),
+    data().productInfo(slug).then(pickInfo),
+    data().listBrands(),
   ]);
 
-  const label = new Map(ads.map((p) => [p.asin, (p.sku ?? "").split(" · ").at(-1) || p.asin]));
+  const countries = brands.find((b) => b.slug === slug)?.countries ?? [];
+  // Demo SKUs carry the product's name after a dot; real ones don't.
+  const skuBy = new Map(ads.map((p) => [p.asin, p.sku?.split(" · ")[0] || null]));
   const adsBy = new Map(ads.map((p) => [p.asin, asAds(p)]));
   const adsWeeksBy = new Map(adsWeeks.map((p) => [p.asin, asAds(p)]));
   const trafficBy = trafficByAsin(seller.traffic);
@@ -78,9 +84,11 @@ export const loadFunnel = cache(async (slug: string, from: string, to: string) =
     .map((input): ProductFunnel => {
       const funnel = buildFunnel(input);
       const leak = biggestLeak(funnel, brandFunnel);
+      const label = productLabel(input.asin, skuBy.get(input.asin), info.get(input.asin), countries);
       return {
         asin: input.asin,
-        name: label.get(input.asin) ?? input.asin,
+        name: label.name,
+        label,
         input,
         funnel,
         journey: buildJourney(input),

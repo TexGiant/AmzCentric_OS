@@ -1,19 +1,23 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowUpRight, LayoutList, ScatterChart as ScatterIcon, Search, Table2 } from "lucide-react";
+import { ArrowRight, LayoutList, ScatterChart as ScatterIcon, Search, Table2 } from "lucide-react";
 import { CartesianGrid, ReferenceLine, ResponsiveContainer, Scatter, LabelList, ReferenceArea, ScatterChart, Tooltip, XAxis, YAxis, ZAxis, type LabelProps } from "recharts";
 import { MiniFunnel, RateVsBrand, stepPct } from "@/components/funnel-chart";
 import { HoverCard, TipCard } from "@/components/hover-card";
+import { OpenOnClick, ProductImage, ProductName } from "@/components/product-id";
 import { Pill, buttonClass, cn, inputClass, segmentedClass, segmentedItemClass, selectClass } from "@/components/ui";
 import { money, pct } from "@/lib/format";
 import { STEP_PROBLEM, type Journey, type Leak, type StepKey } from "@/lib/funnel/rules";
 import type { Tip } from "@/lib/funnel/tips";
+import type { ProductLabel } from "@/lib/products/rules";
 
 export type RateCell = { step: StepKey; rate: number | null; brand: number | null; tip: Tip };
 export type ExplorerRow = {
   asin: string;
   name: string;
+  sku: string | null;
+  label: ProductLabel;
   href: string;
   journey: Journey;
   leak: Leak | null;
@@ -36,14 +40,6 @@ type Sort = "sales" | "upside" | "click" | "buy" | "name";
 type View = "list" | "map" | "table";
 const PAGE = 25;
 
-const initials = (name: string) =>
-  name
-    .split(/[\s_-]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]!.toUpperCase())
-    .join("");
-
 /** Every product, as funnels to scan, a click-vs-conversion map, or the full table. Products open in a new tab. */
 export function FunnelExplorer({ rows, brand, salesLabel, table }: { rows: ExplorerRow[]; brand: { mode: Journey["mode"]; click: number | null; conversion: number | null }; salesLabel: string; table: React.ReactNode }) {
   const [view, setView] = useState<View>("list");
@@ -57,7 +53,7 @@ export function FunnelExplorer({ rows, brand, salesLabel, table }: { rows: Explo
     const needle = q.trim().toLowerCase();
     const val = (r: ExplorerRow) => (sort === "sales" ? r.sales : sort === "upside" ? r.upsideSales : sort === "click" ? r.click.rate : r.buy.rate) ?? -1;
     return rows
-      .filter((r) => (status === "all" || r.status === status) && (!needle || `${r.name} ${r.asin}`.toLowerCase().includes(needle)))
+      .filter((r) => (status === "all" || r.status === status) && (!needle || `${r.name} ${r.asin} ${r.sku ?? ""}`.toLowerCase().includes(needle)))
       .sort((a, b) => (sort === "name" ? a.name.localeCompare(b.name) : val(b) - val(a)));
   }, [rows, q, status, sort]);
   const maxSales = Math.max(1, ...rows.map((r) => r.sales));
@@ -73,7 +69,7 @@ export function FunnelExplorer({ rows, brand, salesLabel, table }: { rows: Explo
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4">
         <div>
           <h2 className="text-[16px] font-bold text-ink">All products</h2>
-          <p className="mt-0.5 text-xs text-muted">Click a product to open its funnel in a new tab.</p>
+          <p className="mt-0.5 text-xs text-muted">Click a name or ASIN to open it on Amazon, or anywhere else on the row to open its funnel.</p>
         </div>
         <div className={segmentedClass} role="group" aria-label="View">
           {views.map(([v, label, icon]) => (
@@ -92,7 +88,7 @@ export function FunnelExplorer({ rows, brand, salesLabel, table }: { rows: Explo
           <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-3.5">
             <label className="relative w-full sm:w-64">
               <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" strokeWidth={1.5} />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search product or ASIN" aria-label="Search products" className={cn(inputClass, "pl-9")} />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, ASIN or SKU" aria-label="Search products" className={cn(inputClass, "pl-9")} />
             </label>
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Status">
               {(["all", "attention", "ok", "low"] as const)
@@ -152,21 +148,13 @@ export function FunnelExplorer({ rows, brand, salesLabel, table }: { rows: Explo
 
 function ProductRow({ r, maxSales, salesLabel }: { r: ExplorerRow; maxSales: number; salesLabel: string }) {
   return (
-    <a
+    <OpenOnClick
       href={r.href}
-      target="_blank"
-      rel="noopener"
-      className="group flex flex-col gap-4 px-6 py-4 transition-colors hover:bg-canvas focus-visible:relative md:grid md:grid-cols-[minmax(0,1fr)_148px] md:items-center md:gap-x-8 xl:grid-cols-[minmax(0,1.5fr)_148px_minmax(0,1.9fr)_minmax(0,1fr)_190px_20px] xl:gap-6"
+      className="flex flex-col gap-4 px-6 py-4 transition-colors hover:bg-canvas md:grid md:grid-cols-[minmax(0,1fr)_148px] md:items-center md:gap-x-8 xl:grid-cols-[minmax(0,2.6fr)_148px_minmax(0,1.7fr)_104px_156px_auto] xl:gap-5"
     >
       <span className="flex min-w-0 items-center gap-3">
-        <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-gold-100 font-display text-sm font-bold text-gold-800" aria-hidden>
-          {initials(r.name)}
-        </span>
-        <span className="min-w-0">
-          <span className="line-clamp-2 font-bold text-ink group-hover:underline group-hover:underline-offset-[3px]">{r.name}</span>
-          <span className="block text-xs text-muted">{r.asin}</span>
-        </span>
-        <ArrowUpRight className="ml-auto size-4 shrink-0 text-muted md:hidden" aria-hidden />
+        <ProductImage p={r.label} />
+        <ProductName p={r.label} />
       </span>
       <HoverCard tip={r.funnelTip} className="w-fit">
         <MiniFunnel journey={r.journey} leak={r.leak} />
@@ -189,16 +177,17 @@ function ProductRow({ r, maxSales, salesLabel }: { r: ExplorerRow; maxSales: num
         </Pill>
         {r.upsideSales != null && <span className="text-xs text-muted">Could add about {money(r.upsideSales, 0)}</span>}
       </span>
-      <ArrowUpRight className="hidden size-4 text-faint transition-colors group-hover:text-brand-ink xl:block" aria-hidden />
-      <span className="sr-only">Opens in a new tab</span>
-    </a>
+      <a href={r.href} target="_blank" rel="noopener" aria-label={`Open the funnel for ${r.name} in a new tab`} className={cn(buttonClass.secondary, buttonClass.small, "w-fit gap-1.5 px-3")}>
+        <span className="xl:hidden 2xl:inline">Funnel</span> <ArrowRight className="size-3.5" />
+      </a>
+    </OpenOnClick>
   );
 }
 
 function Rate({ label, cell, leak }: { label: string; cell: RateCell; leak: Leak | null }) {
   return (
     <HoverCard tip={cell.tip} className="min-w-0">
-      <span className="block truncate text-xs text-muted">{label}</span>
+      <span className="block text-xs whitespace-nowrap text-muted">{label}</span>
       <span className="block text-sm font-bold text-ink tabular">{stepPct(cell.step, cell.rate)}</span>
       <span className="mt-2 block">
         <RateVsBrand rate={cell.rate} brand={cell.brand} weak={leak?.step === cell.step} />

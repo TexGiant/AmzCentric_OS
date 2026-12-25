@@ -251,6 +251,10 @@ Run `supabase/migrations/0015_product_funnel.sql` once (after 0012). Page: Brand
 - **History:** the sync keeps the last 30 days of Sales & Traffic filled, at most 4 new days per brand per run (Amazon's request burst limit), so the first month fills in over about a week after a brand is linked.
 - Without Seller Central the page shows the ads side only. Rules and tests: `src/lib/funnel/rules.ts`, `tests/product-funnel.test.mjs`.
 
+### Product names
+
+Run `supabase/migrations/0016_product_info.sql` once. After each report poll (every 30 minutes) the app looks up the title and main picture of new products from the Ads API's product metadata (`POST /product/metadata`, read-only) and refreshes them every 30 days. It needs the Ads connection only, not Seller Central. Until a title is found, products go by their SKU. Names and ASINs link to the product page on the brand's own Amazon site. Code: `src/lib/products/`.
+
 ## Change history (mandatory logging)
 
 Run `supabase/migrations/0011_change_history.sql` once (after 0010). Every 2 hours `/api/cron/change-history` reads Amazon's change history (`POST /history`, read-only) for each enabled profile, keeps 30 days on the first run, and stores each change in `ad_changes`.

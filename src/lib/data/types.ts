@@ -1,4 +1,5 @@
 import type { Totals } from "@/lib/metrics";
+import type { ProductInfo } from "@/lib/products/rules";
 
 export type Brand = { slug: string; name: string; profileCount: number; countries: string[] };
 
@@ -65,6 +66,8 @@ export interface DataSource {
   campaigns(brand: string, from: string, to: string): Promise<CampaignRow[]>;
   searchTerms(brand: string, from: string, to: string): Promise<SearchTermRow[]>;
   products(brand: string, from: string, to: string): Promise<ProductRow[]>;
+  /** Titles and pictures, one row per ASIN and marketplace. Empty until the first lookup. */
+  productInfo(brand: string): Promise<ProductInfo[]>;
   hourly(brand: string, day: string): Promise<HourPoint[]>;
   window(brand: string, campaignId: string | null, from: string, to: string): Promise<Totals>;
   actions(brand: string, limit?: number): Promise<ActionEntry[]>;

@@ -4,6 +4,7 @@ import { DataTable } from "@/components/data-table";
 import { AD_TOTALS } from "@/lib/table-totals";
 import { data } from "@/lib/data";
 import { money, pct } from "@/lib/format";
+import { pickInfo, productLabel } from "@/lib/products/rules";
 import { acos, change, sum, withRatios } from "@/lib/metrics";
 import { brandRange, customParams, getBrandOr404, param, rangeLabel, type BrandParams, type SearchParams } from "@/lib/page";
 
@@ -12,9 +13,10 @@ export default async function ProductsPage({ params, searchParams }: { params: B
   const sp = await searchParams;
   const brand = await getBrandOr404(slug, "products");
   const range = await brandRange(slug, param(sp, "range"), 30, customParams(sp));
-  const [now, prev] = await Promise.all([
+  const [now, prev, info] = await Promise.all([
     data().products(slug, range.from, range.to),
     data().products(slug, range.prevFrom, range.prevTo),
+    data().productInfo(slug).then(pickInfo),
   ]);
   const prevBy = new Map(prev.map((p) => [p.asin, p]));
   const t = sum(now);
@@ -36,13 +38,14 @@ export default async function ProductsPage({ params, searchParams }: { params: B
       </div>
       <Card className="mt-6">
         <DataTable
-          searchKeys={["asin", "sku"]}
+          searchKeys={["name", "asin", "sku"]}
           exportName={`${slug}-products-${range.from}-${range.to}`}
           defaultSort={{ key: "sales", dir: "desc" }}
           totals={AD_TOTALS}
           columns={[
-            { key: "asin", label: "ASIN" },
-            { key: "sku", label: "SKU" },
+            { key: "name", label: "Product", hrefKey: "amazon", width: "320px" },
+            { key: "asin", label: "ASIN", hrefKey: "amazon", nowrap: true },
+            { key: "sku", label: "SKU", nowrap: true },
             { key: "clicks", label: "Clicks", format: "int" },
             { key: "cost", label: "Spend", format: "money" },
             { key: "orders", label: "Orders", format: "int" },
@@ -54,10 +57,15 @@ export default async function ProductsPage({ params, searchParams }: { params: B
           ]}
           rows={now.map((p) => {
             const b = prevBy.get(p.asin);
+            // Demo SKUs carry the product's name after a dot; real ones don't.
+            const sku = p.sku?.split(" · ")[0] || null;
+            const label = productLabel(p.asin, sku, info.get(p.asin), brand.countries);
             return {
               ...withRatios(p),
               asin: p.asin,
-              sku: p.sku,
+              sku,
+              name: label.name,
+              amazon: label.amazon,
               salesPrev: b?.sales ?? 0,
               costPrev: b?.cost ?? 0,
               salesDelta: change(p.sales, b?.sales),

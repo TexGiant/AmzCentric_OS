@@ -22,6 +22,8 @@ export type Column = {
   sortKey?: string;
   /** Row field holding a URL: the cell links there, in a new tab. */
   hrefKey?: string;
+  /** Leave the column out of the CSV (e.g. a column that only holds links). */
+  noExport?: boolean;
   /** Keep the cell on one line (dates, short labels). */
   nowrap?: boolean;
 };
@@ -177,7 +179,7 @@ export function DataTable({
     const out: Record<string, string[]> = {};
     for (const c of columns) {
       // Numbers get ranges; columns the search box already covers (names, IDs) aren't pick-lists.
-      if (isNumeric(c) || (!c.badge && searchKeys?.includes(c.key))) continue;
+      if (isNumeric(c) || c.noExport || (!c.badge && searchKeys?.includes(c.key))) continue;
       const vals = [...new Set(rows.map((r) => String(r[c.key] ?? "—")))];
       if (c.badge ? vals.length >= 1 : vals.length >= 2 && vals.length <= 15) out[c.key] = vals.sort();
     }
@@ -224,7 +226,8 @@ export function DataTable({
     const ok = await logExport(exportName ?? "export", filtered.length, window.location.pathname).catch(() => false);
     if (!ok) return;
     const esc = (v: unknown) => `"${String(v ?? "").replaceAll('"', '""')}"`;
-    const csv = [shown.map((c) => esc(c.label)).join(","), ...[...filtered, ...(totalsRow ? [totalsRow] : [])].map((r) => shown.map((c) => esc(r[c.key])).join(","))].join("\n");
+    const cols = shown.filter((c) => !c.noExport);
+    const csv = [cols.map((c) => esc(c.label)).join(","), ...[...filtered, ...(totalsRow ? [totalsRow] : [])].map((r) => cols.map((c) => esc(r[c.key])).join(","))].join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
@@ -399,7 +402,7 @@ export function DataTable({
           )}
         </div>
       )}
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[720px] text-sm">
           <thead>
             <tr className="border-b border-line bg-canvas">
@@ -408,7 +411,7 @@ export function DataTable({
                 return (
                   <th
                     key={c.key}
-                    style={c.width ? { width: c.width } : undefined}
+                    style={c.width ? { width: c.width, minWidth: c.width } : undefined}
                     className={cn(
                       "px-4 py-3 text-[11px] font-bold tracking-[0.14em] whitespace-nowrap text-muted uppercase select-none",
                       numeric ? "text-right" : "text-left",

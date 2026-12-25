@@ -32,12 +32,12 @@ export function isRegion(v: unknown): v is Region {
 export type AdsAccount = { id: string; region: Region; refresh_token: string };
 
 export class AdsApiError extends Error {
-  constructor(
-    message: string,
-    public status: number,
-    public body: string,
-  ) {
+  status: number;
+  body: string;
+  constructor(message: string, status: number, body: string) {
     super(message);
+    this.status = status;
+    this.body = body;
   }
 }
 

@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Totals } from "@/lib/metrics";
+import type { ProductInfo } from "@/lib/products/rules";
 import type {
   ActionEntry,
   Brand,
@@ -122,6 +123,30 @@ export function makeSupabaseSource(getDb: GetDb): DataSource {
   async products(brand, from, to) {
     const rows = await rpc("product_summary", { p_brand: brand, p_from: from, p_to: to });
     return rows.map((r): ProductRow => ({ asin: String(r.asin), sku: (r.sku as string) ?? null, ...totals(r) }));
+  },
+
+  async productInfo(brand) {
+    const db = await getDb();
+    const out: ProductInfo[] = [];
+    // The API returns at most 1,000 rows a call, so read in pages.
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await db
+        .from("product_info")
+        .select("asin, title, image_url, profile:amazon_profiles!inner(country_code, brand_slug, enabled)")
+        .eq("profile.brand_slug", brand)
+        .eq("profile.enabled", true)
+        .order("asin")
+        .order("profile_id")
+        .range(from, from + 999);
+      // Before migration 0016 products simply go by their SKU.
+      if (error && (error.code === "42P01" || error.code === "PGRST205")) return [];
+      if (error) throw new Error(`product_info: ${error.message}`);
+      for (const r of data ?? []) {
+        const p = (Array.isArray(r.profile) ? r.profile[0] : r.profile) as { country_code: string | null } | null;
+        out.push({ asin: r.asin, title: r.title, imageUrl: r.image_url, country: p?.country_code ?? null });
+      }
+      if ((data ?? []).length < 1000) return out;
+    }
   },
 
   async hourly(brand, day) {
