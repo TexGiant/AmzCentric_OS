@@ -57,7 +57,7 @@ class AccountReader {
   async metrics(t: SalesTarget, granularity: Granularity, interval: string, asin?: string): Promise<OrderMetric[]> {
     if (this.calls++ >= BURST) await sleep(PACE_MS);
     const q = new URLSearchParams({ marketplaceIds: t.marketplace, interval, granularity, granularityTimeZone: t.timezone, ...(asin ? { asin } : {}) });
-    const res = await spRequest<{ payload?: OrderMetric[] }>(this.account, `/sales/v1/orderMetrics?${q}`);
+    const res = await spRequest<{ payload?: OrderMetric[] }>(this.account, `/sales/v1/orderMetrics?${q}`, { deadline: this.deadline });
     // Without a payload nothing was read: storing it would turn an unknown into zero sales.
     if (!Array.isArray(res?.payload)) throw new Error("order metrics: no payload");
     return res.payload;
@@ -65,7 +65,8 @@ class AccountReader {
 }
 
 const problemOf = (e: unknown): SyncProblem => (e instanceof SpApiError && e.status === 403 ? "denied" : "failed");
-const throttled = (e: unknown) => e instanceof SpApiError && e.status === 429;
+/** Throttled or out of time: nothing is wrong with the brand, the next run carries on. */
+const postponed = (e: unknown) => (e instanceof SpApiError && e.status === 429) || (e instanceof Error && e.name === "TimeoutError");
 
 export async function syncSales(opts: { deadline: number; now?: Date }): Promise<SalesSyncResult> {
   const db = createAdminClient();
@@ -147,11 +148,11 @@ export async function syncSales(opts: { deadline: number; now?: Date }): Promise
       }
       result.accounts++;
     } catch (e) {
-      if (throttled(e)) reader.stopped = true;
+      if (postponed(e)) reader.stopped = true;
       if (problemOf(e) === "denied") denied.add(stateKey(t));
       console.error("total sales sync failed", t.brand, t.marketplace, e);
       result.errors.push(`${t.brand} ${t.marketplace}: ${e instanceof SpApiError ? `Amazon answered ${e.status}` : "failed"}`);
-      if (!throttled(e)) await note(t, "", problemOf(e)).catch((err: unknown) => console.error("couldn't record the sales problem", t.brand, err));
+      if (!postponed(e)) await note(t, "", problemOf(e)).catch((err: unknown) => console.error("couldn't record the sales problem", t.brand, err));
     }
   }
 
@@ -184,10 +185,10 @@ export async function syncSales(opts: { deadline: number; now?: Date }): Promise
         await store("store_sales_daily", { p_brand: t.brand, p_marketplace: t.marketplace, p_asin: asin, p_account: t.accountId, p_from: w.from, p_to: w.to, p_rows: sold });
         result.products++;
       } catch (e) {
-        if (throttled(e) || problemOf(e) === "denied") reader.stopped = true;
+        if (postponed(e) || problemOf(e) === "denied") reader.stopped = true;
         console.error("product sales sync failed", t.brand, asin, e);
         result.errors.push(`${t.brand} ${asin}: ${e instanceof SpApiError ? `Amazon answered ${e.status}` : "failed"}`);
-        if (!throttled(e)) await note(t, asin, problemOf(e)).catch((err: unknown) => console.error("couldn't record the sales problem", t.brand, asin, err));
+        if (!postponed(e)) await note(t, asin, problemOf(e)).catch((err: unknown) => console.error("couldn't record the sales problem", t.brand, asin, err));
       }
     }
     if (!progressed) break;
