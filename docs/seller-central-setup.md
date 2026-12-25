@@ -50,6 +50,10 @@ After the developer profile is approved, in the Solution Provider Portal choose 
 - the LWA client ID
 - the LWA client secret
 
+Until the app is listed in the Selling Partner Appstore it is a public *unlisted* app: Amazon allows it at most 25 seller authorizations, and it stays in Draft, so keep `SPAPI_DRAFT_APP=true` (below).
+
+**Without the Brand Analytics role** (Amazon can grant the other roles first): create the app with the roles you have and add Brand Analytics later. Everything else works. The two Brand Analytics reports (Search Catalog Performance, Sales & Traffic) fail with an access error, show as red "failed" on Settings → Seller Central, and the daily run asks for them again; they don't hold up the other reports. The **Fast delivery in search** card and the organic side of the **Funnel** page stay empty until the role is granted. To get it, the public website has to meet Amazon's [website guidelines](https://developer-docs.amazon.com/sp-api/docs/website-guidelines) (a page describing the app's seller-facing features for the roles you ask for, and pricing), then you resubmit the developer profile.
+
 Amazon deactivates an app that makes no successful call for 90 days, for good. The daily sync keeps it active once a seller is connected, so connect the first one soon after creating the app.
 
 ## 3. Vercel
@@ -67,7 +71,9 @@ Never paste these values into chat, email, GitHub or the docs.
 
 ## 4. Database
 
-Run `supabase/migrations/0012_seller_central.sql` in the Supabase SQL editor (after 0011).
+Run these in the Supabase SQL editor, in order, if they haven't been run yet (both are safe to re-run):
+- `supabase/migrations/0012_seller_central.sql` (after 0011)
+- `supabase/migrations/0015_product_funnel.sql` (after 0012; Sales & Traffic and cart adds for the Funnel page)
 
 ## 5. Connect each client
 
@@ -78,9 +84,10 @@ Run `supabase/migrations/0012_seller_central.sql` in the Supabase SQL editor (af
    - the last 3 days of stock by FC
    - reserved inventory
    - the last 28 days of shipments
-   - the last 6 weeks of search data
+   - the last 6 weeks of search data (Brand Analytics)
+   - Sales & Traffic by ASIN (Brand Analytics), 4 days per run, newest first, until the last 30 days are filled
 
-   Data shows on the brand's **Stock & Prime** page within an hour or two.
+   Stock and shipments show on the brand's **Stock & Prime** page within an hour or two.
 
 ## How it runs
 
@@ -89,6 +96,7 @@ Run `supabase/migrations/0012_seller_central.sql` in the Supabase SQL editor (af
   - today's reserved inventory
   - the last 28 days of shipments by state (once a day; Amazon allows 12 of these every 8 hours)
   - last week's Search Catalog Performance (Sunday–Saturday)
+  - up to 4 missing days of Sales & Traffic by ASIN, within the last 30 days
 - **Every 30 minutes** (`/api/cron/seller-central-poll`) it downloads finished reports.
 - Settings → Seller Central shows each brand's last report status, and **Sync now** (admins) runs both steps immediately.
 
