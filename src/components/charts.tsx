@@ -17,6 +17,8 @@ const AXIS = { fontSize: 11, fill: "#64748b", fontFamily: "var(--font-manrope)" 
 const GRID = "rgba(0,15,34,0.08)";
 const NAVY = "#000f22";
 const GOLD = "#f8a42e";
+/** Organic sales, next to navy ad sales. */
+export const ORGANIC = "#4a7fb8";
 const CURSOR = { fill: "rgba(248,164,46,0.08)" };
 
 const money = (v: number) => (Math.abs(v) >= 1000 ? `$${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}k` : `$${Math.round(v)}`);
@@ -73,46 +75,61 @@ export function Legend({ items }: { items: Array<{ label: string; color: string;
   );
 }
 
-/** Sales area + spend bars over time. */
+/**
+ * Sales area + spend bars over time, on one dollar scale. `split` stacks ad and organic sales, so the top edge is the
+ * total; otherwise one sales series, blue when it is organic.
+ */
 export function SalesSpendChart({
   data,
-  salesKey = "sales",
   salesLabel = "Ad sales",
+  organic = false,
+  split = false,
   markers = [],
 }: {
-  data: Array<{ date: string; sales: number; cost: number; totalSales?: number | null }>;
-  salesKey?: "sales" | "totalSales";
+  data: Array<{ date: string; sales: number | null; cost: number; organic?: number | null }>;
   salesLabel?: string;
+  organic?: boolean;
+  split?: boolean;
   markers?: Array<{ date: string; label: string }>;
 }) {
+  const color = organic ? ORGANIC : NAVY;
+  const usd = (v: number) => `$${v.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+  const total = (d: string) => {
+    const p = data.find((x) => x.date === d);
+    return p?.organic == null || p.sales == null ? undefined : `Total sales ${usd(p.sales + p.organic)}`;
+  };
   return (
     <div className="h-72 w-full">
       <ResponsiveContainer>
         <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           <defs>
             <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={NAVY} stopOpacity={0.12} />
-              <stop offset="100%" stopColor={NAVY} stopOpacity={0} />
+              <stop offset="0%" stopColor={color} stopOpacity={0.12} />
+              <stop offset="100%" stopColor={color} stopOpacity={0} />
             </linearGradient>
           </defs>
           <CartesianGrid vertical={false} stroke={GRID} />
           <XAxis dataKey="date" tickFormatter={shortDate} tick={AXIS} axisLine={false} tickLine={false} minTickGap={28} />
           <YAxis yAxisId="s" tickFormatter={money} tick={AXIS} axisLine={false} tickLine={false} width={48} />
-          <YAxis yAxisId="c" orientation="right" hide domain={[0, (max: number) => max * 2.6]} />
           <Tooltip
             cursor={CURSOR}
-            content={<ChartTooltip labelFormat={shortDate} valueFormat={(_, v) => `$${v.toLocaleString("en-US", { maximumFractionDigits: 0 })}`} />}
+            content={<ChartTooltip labelFormat={shortDate} valueFormat={(_, v) => usd(v)} detail={split ? total : undefined} />}
           />
-          <Bar yAxisId="c" dataKey="cost" name="Ad spend" fill={GOLD} radius={[4, 4, 0, 0]} maxBarSize={14} />
+          <Bar yAxisId="s" dataKey="cost" name="Ad spend" fill={GOLD} radius={[4, 4, 0, 0]} maxBarSize={14} />
           <Area
             yAxisId="s"
-            dataKey={salesKey}
-            name={salesLabel}
+            dataKey="sales"
+            stackId={split ? "sales" : undefined}
+            name={split ? "Ad sales" : salesLabel}
             type="monotone"
-            stroke={NAVY}
+            stroke={color}
             strokeWidth={2.25}
-            fill="url(#salesFill)"
+            fill={split ? NAVY : "url(#salesFill)"}
+            fillOpacity={split ? 0.18 : 1}
           />
+          {split && (
+            <Area yAxisId="s" dataKey="organic" stackId="sales" name="Organic sales" type="monotone" stroke={ORGANIC} strokeWidth={2.25} fill={ORGANIC} fillOpacity={0.18} />
+          )}
           {markers.map((m) => (
             <ReferenceLine
               key={m.date + m.label}
@@ -160,7 +177,7 @@ export function RatioChart({
 }
 
 /** Hourly bars for one day plus the trailing 7-day average line. */
-export function HourlyChart({ data }: { data: Array<{ hour: number; cost: number; sales: number; avgSales: number }> }) {
+export function HourlyChart({ data, salesLabel = "Ad sales", organic = false }: { data: Array<{ hour: number; cost: number; sales: number | null; avgSales: number | null }>; salesLabel?: string; organic?: boolean }) {
   const hourLabel = (h: number | string) => {
     const n = Number(h);
     return n === 0 ? "12a" : n < 12 ? `${n}a` : n === 12 ? "12p" : `${n - 12}p`;
@@ -176,9 +193,9 @@ export function HourlyChart({ data }: { data: Array<{ hour: number; cost: number
             cursor={CURSOR}
             content={<ChartTooltip labelFormat={(l) => hourLabel(l)} valueFormat={(_, v) => `$${v.toFixed(2)}`} />}
           />
-          <Bar dataKey="sales" name="Sales" fill={NAVY} radius={[4, 4, 0, 0]} maxBarSize={16} />
+          <Bar dataKey="sales" name={salesLabel} fill={organic ? ORGANIC : NAVY} radius={[4, 4, 0, 0]} maxBarSize={16} />
           <Bar dataKey="cost" name="Spend" fill={GOLD} radius={[4, 4, 0, 0]} maxBarSize={16} />
-          <Line dataKey="avgSales" name="7-day avg sales" stroke="#2d527e" strokeDasharray="4 3" strokeWidth={1.5} dot={false} type="monotone" />
+          <Line dataKey="avgSales" name={`7-day avg ${salesLabel.toLowerCase()}`} stroke="#2d527e" strokeDasharray="4 3" strokeWidth={1.5} dot={false} type="monotone" />
         </ComposedChart>
       </ResponsiveContainer>
     </div>

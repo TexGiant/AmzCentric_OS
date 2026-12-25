@@ -30,12 +30,12 @@ export default async function CampaignsPage({ params, searchParams }: { params: 
       <PageHeader
         eyebrow="Ads analytics"
         title="Campaign manager"
-        subtitle={`${brand.name} · ${rangeLabel(range)}`}
+        subtitle={`${brand.name} · ${rangeLabel(range)} · ad sales only (organic sales have no campaign)`}
         right={<RangePicker basePath={base} range={range} maxDate={range.through} extra={{ type }} />}
       />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 2xl:grid-cols-7">
         <Kpi size="sm" label="Spend" value={money(t.cost)} delta={change(t.cost, tp.cost)} invert />
-        <Kpi size="sm" label="Sales" value={money(t.sales)} delta={change(t.sales, tp.sales)} />
+        <Kpi size="sm" label="Ad sales" value={money(t.sales)} delta={change(t.sales, tp.sales)} />
         <Kpi size="sm" label="ACOS" value={pct(acos(t))} delta={change(acos(t), acos(tp))} invert />
         <Kpi size="sm" label="ROAS" value={roas(t)?.toFixed(2) ?? "—"} delta={change(roas(t), roas(tp))} />
         <Kpi size="sm" label="CPC" value={money(cpc(t), 2)} delta={change(cpc(t), cpc(tp))} invert />
@@ -67,8 +67,8 @@ export default async function CampaignsPage({ params, searchParams }: { params: 
             { key: "cost", label: "Spend", format: "money" },
             { key: "cpc", label: "CPC", format: "money2" },
             { key: "orders", label: "Orders", format: "int" },
-            { key: "sales", label: "Sales", format: "money" },
-            { key: "salesDelta", label: "Δ Sales", format: "delta", tone: "up" },
+            { key: "sales", label: "Ad sales", format: "money" },
+            { key: "salesDelta", label: "Δ Ad sales", format: "delta", tone: "up" },
             { key: "acos", label: "ACOS", format: "pct" },
             { key: "cvr", label: "CVR", format: "pct" },
           ]}

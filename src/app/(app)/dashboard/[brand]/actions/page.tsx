@@ -62,7 +62,7 @@ export default async function ActionLogPage({ params }: { params: BrandParams })
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         <Kpi label="Actions · 30 days" value={String(last30.length)} />
         <Kpi label="Measured actions" value={String(scored)} />
-        <Kpi label="Lifted sales/day >5%" value={scored ? pct(wins / scored, 0) : "—"} sub={`${wins} of ${scored}`} />
+        <Kpi label="Lifted ad sales/day >5%" value={scored ? pct(wins / scored, 0) : "—"} sub={`${wins} of ${scored}`} />
       </div>
 
       {can(access, "actions.log", slug) && (
@@ -89,7 +89,7 @@ export default async function ActionLogPage({ params }: { params: BrandParams })
               <tr className="border-b border-line bg-canvas text-[11px] font-bold tracking-[0.14em] text-muted uppercase">
                 <th className="py-3 pr-4 pl-6 text-left">Date</th>
                 <th className="px-4 text-left">Change</th>
-                <th className="px-4 text-right">Sales/day before → after</th>
+                <th className="px-4 text-right">Ad sales/day before → after</th>
                 <th className="px-4 text-right">ACOS before → after</th>
                 <th className="px-4 text-left">Result</th>
                 <th className="pr-6" />

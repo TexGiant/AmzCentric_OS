@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { AlertTriangle, Boxes, CheckCircle2, Clock, History, TrendingDown, TrendingUp } from "lucide-react";
 import { Card, CardHeader, IconChip, Kpi, PageHeader, Pill } from "@/components/ui";
-import { Legend, SalesSpendChart } from "@/components/charts";
+import { Legend, ORGANIC, SalesSpendChart } from "@/components/charts";
 import { DataTable } from "@/components/data-table";
+import { SalesViewSwitch } from "@/components/sales-view";
+import { SalesNote, SalesSplit } from "@/components/sales-notes";
 import { AD_TOTALS } from "@/lib/table-totals";
 import { changeStore } from "@/lib/changes/store";
 import { fastTrends, regionalView, stockAlerts } from "@/lib/stock/rules";
@@ -12,7 +14,9 @@ import { addDays, daysInMonth, eachDay, hourInTz, monthStart, shortDate, todayIn
 import { int, money, pct } from "@/lib/format";
 import { acos, change, sum, tacos, type Totals } from "@/lib/metrics";
 import { attentionItems, type Insight } from "@/lib/insights";
-import { getBrandOr404, type BrandParams } from "@/lib/page";
+import { dayFromHours } from "@/lib/sales/rules";
+import { organicSales, salesLabel, salesOf, viewFor } from "@/lib/sales/view";
+import { chosenSalesView, getBrandOr404, type BrandParams } from "@/lib/page";
 import { can } from "@/lib/rbac";
 
 export default async function BrandOverview({ params }: { params: BrandParams }) {
@@ -52,7 +56,12 @@ export default async function BrandOverview({ params }: { params: BrandParams })
           return [];
         })
     : Promise.resolve([]);
-  const [reported, hourlyToday, hourlyYesterday, campaignsNow, campaignsPrev, goal, actions, unlogged, stockBad] = await Promise.all([
+  // Total sales by hour, for the same card and the same late day.
+  const hourlySales = ds.hourlySales(slug, to, today).catch((e: unknown) => {
+    console.error(`overview: hourly total sales for ${slug} failed`, e);
+    return [];
+  });
+  const [reported, hourlyToday, hourlyYesterday, campaignsNow, campaignsPrev, goal, actions, unlogged, stockBad, soldByHour, view] = await Promise.all([
     ds.brandDaily(slug, from, to),
     hourlyOrNull(today),
     hourlyOrNull(to),
@@ -62,6 +71,8 @@ export default async function BrandOverview({ params }: { params: BrandParams })
     ds.actions(slug, 50),
     unloggedChanges,
     stockAlertCount,
+    hourlySales,
+    chosenSalesView(),
   ]);
 
   // One entry per calendar day, so "Yesterday" is always yesterday's date even when a
@@ -70,7 +81,11 @@ export default async function BrandOverview({ params }: { params: BrandParams })
   const byDate = new Map(reported.map((d) => [d.date, d]));
   const yesterdayPending = !byDate.has(to);
   if (yesterdayPending && hourlyYesterday) {
-    byDate.set(to, { date: to, ...sum(hourlyYesterday.map((h) => ({ ...h, units: 0 }))), totalSales: null });
+    byDate.set(to, {
+      date: to,
+      ...sum(hourlyYesterday.map((h) => ({ ...h, units: 0 }))),
+      totalSales: dayFromHours(soldByHour, to),
+    });
   }
   const daily = eachDay(from, to).map(
     (date) => byDate.get(date) ?? { date, impressions: 0, clicks: 0, cost: 0, sales: 0, orders: 0, units: 0, totalSales: null },
@@ -79,6 +94,13 @@ export default async function BrandOverview({ params }: { params: BrandParams })
   const nowHour = hourInTz(status.timezone);
   const live = sum((hourlyToday ?? []).map((h) => ({ ...h, units: 0 })));
   const liveCompare = sum((hourlyYesterday ?? []).filter((h) => h.hour <= nowHour).map((h) => ({ ...h, units: 0 })));
+  // Total sales so far today cover finished hours only; compare them with the same hours yesterday.
+  const soldToday = soldByHour.filter((h) => h.date === today);
+  const lastSoldHour = soldToday.at(-1)?.hour ?? -1;
+  if (soldToday.length) {
+    live.totalSales = soldToday.reduce((a, h) => a + h.sales, 0);
+    liveCompare.totalSales = soldByHour.filter((h) => h.date === to && h.hour <= lastSoldHour).reduce((a, h) => a + h.sales, 0);
+  }
   const liveMissing = !hourlyToday || !hourlyYesterday;
 
   const cards: Array<{ label: string; now: Totals; prev: Totals; live?: boolean; preliminary?: boolean; missing?: string }> = [
@@ -105,7 +127,10 @@ export default async function BrandOverview({ params }: { params: BrandParams })
     .filter((a) => a.actionDate >= chartFrom && a.actionDate <= to)
     .slice(0, 4)
     .map((a) => ({ date: a.actionDate, label: a.category }));
-  const hasTotal = daily.some((d) => d.totalSales != null);
+  const chartDays = daily.slice(-30);
+  // The trend shows total or organic only when every day has it; a gap would look like a drop.
+  const hasTotal = chartDays.every((d) => d.totalSales != null);
+  const chartView = hasTotal ? view : "ad";
 
   return (
     <>
@@ -114,6 +139,7 @@ export default async function BrandOverview({ params }: { params: BrandParams })
         title={brand.name}
         right={
           <>
+            <SalesViewSwitch value={view} available={cards.some((c) => c.now.totalSales != null)} />
             <Pill dot tone={status.profiles ? "good" : "bad"}>
               Ads: {status.profiles ? `${status.profiles} profile${status.profiles === 1 ? "" : "s"}` : "not connected"}
             </Pill>
@@ -145,17 +171,25 @@ export default async function BrandOverview({ params }: { params: BrandParams })
                 </Pill>
               ) : undefined
             }
-            value={c.missing ? "—" : money(c.now.sales)}
-            unit={c.missing ? undefined : "ad sales"}
+            value={c.missing ? "—" : money(salesOf(c.now, viewFor(c.now, view)))}
+            unit={c.missing ? undefined : salesLabel(viewFor(c.now, view)).toLowerCase()}
             sub={
               c.missing ?? (
                 <>
                   Spend {money(c.now.cost)} · {int(c.now.clicks)} clicks · ACOS {pct(acos(c.now))}
-                  {!c.live && hasTotal && <> · TACOS {pct(tacos(c.now))}</>}
+                  {c.now.totalSales != null && (
+                    <>
+                      {" "}
+                      · TACOS {pct(tacos(c.now))}
+                      <span className="mt-1 block">
+                        <SalesSplit t={c.now} headline={view} />
+                      </span>
+                    </>
+                  )}
                 </>
               )
             }
-            delta={c.missing ? undefined : change(c.now.sales, c.prev.sales)}
+            delta={c.missing ? undefined : change(salesOf(c.now, viewFor(c.now, view)), salesOf(c.prev, viewFor(c.now, view)))}
           />
         ))}
       </div>
@@ -170,15 +204,21 @@ export default async function BrandOverview({ params }: { params: BrandParams })
           </>
         )}
       </p>
+      <SalesNote status={status.sales} className="mt-1" />
 
-      <div className="mt-6 grid gap-4 xl:grid-cols-3">
+      <div className="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-3">
         <Card className="xl:col-span-2">
           <CardHeader
             title="Performance trend · 30 days"
             right={
               <Legend
                 items={[
-                  { label: hasTotal ? "Total sales" : "Ad sales", color: "var(--color-series-sales)" },
+                  ...(chartView === "total"
+                    ? [
+                        { label: "Ad sales", color: "var(--color-series-sales)" },
+                        { label: "Organic sales (stacked: top edge = total)", color: ORGANIC },
+                      ]
+                    : [{ label: salesLabel(chartView), color: chartView === "organic" ? ORGANIC : "var(--color-series-sales)" }]),
                   { label: "Ad spend", color: "var(--color-series-spend)" },
                 ]}
               />
@@ -186,9 +226,10 @@ export default async function BrandOverview({ params }: { params: BrandParams })
           />
           <div className="px-3 pt-5 pb-4">
             <SalesSpendChart
-              data={daily.slice(-30)}
-              salesKey={hasTotal ? "totalSales" : "sales"}
-              salesLabel={hasTotal ? "Total sales" : "Ad sales"}
+              data={chartDays.map((d) => ({ date: d.date, cost: d.cost, sales: chartView === "organic" ? organicSales(d) : d.sales, organic: organicSales(d) }))}
+              salesLabel={salesLabel(chartView)}
+              organic={chartView === "organic"}
+              split={chartView === "total"}
               markers={markers}
             />
           </div>
@@ -270,7 +311,7 @@ export default async function BrandOverview({ params }: { params: BrandParams })
             { key: "name", label: "Campaign" },
             { key: "adProduct", label: "Type", badge: { SP: "brand", SB: "info", SD: "neutral" } },
             { key: "cost", label: "Spend", format: "money" },
-            { key: "sales", label: "Sales", format: "money" },
+            { key: "sales", label: "Ad sales", format: "money" },
             { key: "acos", label: "ACOS", format: "pct" },
             { key: "acosDelta", label: "Δ ACOS", format: "delta", tone: "down" },
             { key: "orders", label: "Orders", format: "int" },

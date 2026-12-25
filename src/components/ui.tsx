@@ -176,7 +176,7 @@ export function Kpi({
         <span
           className={cn(
             "font-display leading-none font-bold tracking-[-0.01em] text-ink tabular",
-            size === "sm" ? "text-[22px]" : "text-[28px]",
+            size === "sm" ? "text-[20px] sm:text-[22px]" : "text-[20px] sm:text-[28px]",
           )}
         >
           <Figure value={value} />

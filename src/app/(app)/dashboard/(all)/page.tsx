@@ -2,6 +2,8 @@ import Link from "next/link";
 import { ArrowRight, Tags } from "lucide-react";
 import { Card, CardHeader, Delta, Empty, Eyebrow, Figure, NavyPanel, NavyStat, PageHeader, RangeTabs, buttonClass, cn } from "@/components/ui";
 import { DataTable } from "@/components/data-table";
+import { SalesViewSwitch } from "@/components/sales-view";
+import { SalesNote } from "@/components/sales-notes";
 import { AD_TOTALS } from "@/lib/table-totals";
 import { requireAccess } from "@/lib/access";
 import { data } from "@/lib/data";
@@ -9,7 +11,8 @@ import { isAdmin } from "@/lib/rbac";
 import { resolveRange, shortDate } from "@/lib/dates";
 import { money, pct } from "@/lib/format";
 import { acos, change, sum, tacos } from "@/lib/metrics";
-import { brandClock, param, rangeLabel, type SearchParams } from "@/lib/page";
+import { organicSales, salesLabel, salesOf, viewFor } from "@/lib/sales/view";
+import { brandClock, chosenSalesView, param, rangeLabel, type SearchParams } from "@/lib/page";
 
 export default async function AllBrandsPage({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
@@ -54,8 +57,14 @@ export default async function AllBrandsPage({ searchParams }: { searchParams: Se
       return { b, now, prev };
     }),
   );
+  const view = await chosenSalesView();
   const total = sum(rows.map((r) => r.now));
   const totalPrev = sum(rows.map((r) => r.prev));
+  // Total, organic and TACOS come from the brands that have total sales, compared like with like.
+  const covered = rows.filter((r) => r.now.totalSales != null);
+  const full = sum(covered.map((r) => r.now));
+  const fullPrev = sum(covered.map((r) => r.prev));
+  const partOf = covered.length && covered.length < rows.length ? ` · ${covered.length} of ${rows.length} brands` : "";
 
   return (
     <>
@@ -63,19 +72,31 @@ export default async function AllBrandsPage({ searchParams }: { searchParams: Se
         eyebrow="Portfolio"
         title="All brands"
         subtitle={`${brands.length} brands · ${rangeLabel(range)} vs the ${range.days} days before`}
-        right={<RangeTabs basePath="/dashboard" current={range.days} />}
+        right={
+          <>
+            <SalesViewSwitch value={view} available={covered.length > 0} />
+            <RangeTabs basePath="/dashboard" current={range.days} />
+          </>
+        }
       />
 
       <NavyPanel className="p-6 sm:p-8">
         <Eyebrow onDark>Portfolio · {range.days} days</Eyebrow>
-        <div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-8 md:grid-cols-3 xl:grid-cols-5">
-          <NavyStat label="Total sales" value={money(total.totalSales)} delta={change(total.totalSales, totalPrev.totalSales)} />
+        <div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-8 md:grid-cols-3">
+          <NavyStat label={`Total sales${partOf}`} value={money(full.totalSales)} delta={change(full.totalSales, fullPrev.totalSales)} />
           <NavyStat label="Ad sales" value={money(total.sales)} delta={change(total.sales, totalPrev.sales)} />
+          <NavyStat label={`Organic sales${partOf}`} value={money(organicSales(full))} delta={change(organicSales(full), organicSales(fullPrev))} />
           <NavyStat label="Ad spend" value={money(total.cost)} delta={change(total.cost, totalPrev.cost)} invert />
           <NavyStat label="ACOS" value={pct(acos(total))} delta={change(acos(total), acos(totalPrev))} invert />
-          <NavyStat label="TACOS" value={pct(tacos(total))} delta={change(tacos(total), tacos(totalPrev))} invert />
+          <NavyStat label={`TACOS${partOf}`} value={pct(tacos(full))} delta={change(tacos(full), tacos(fullPrev))} invert />
         </div>
       </NavyPanel>
+      <SalesNote
+        status={{
+          ready: covered.length > 0,
+          note: covered.length < rows.length ? `No total sales for these dates: ${rows.filter((r) => r.now.totalSales == null).map((r) => r.b.name).join(", ")}. Each brand's overview says why.` : null,
+        }}
+      />
 
       <div className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {rows.map(({ b, now, prev }) => (
@@ -91,7 +112,7 @@ export default async function AllBrandsPage({ searchParams }: { searchParams: Se
                 <ArrowRight className="size-4 text-faint transition-transform group-hover:translate-x-0.5 group-hover:text-brand-ink" strokeWidth={1.5} />
               </div>
               <div className="mt-5 flex flex-wrap justify-between gap-x-4 gap-y-3 border-t border-line pt-4">
-                <Mini label="Ad sales" value={money(now.sales)} delta={change(now.sales, prev.sales)} long={long(now)} />
+                <Mini label={salesLabel(viewFor(now, view))} value={money(salesOf(now, viewFor(now, view)))} delta={change(salesOf(now, viewFor(now, view)), salesOf(prev, viewFor(now, view)))} long={long(now)} />
                 <Mini label="Spend" value={money(now.cost)} delta={change(now.cost, prev.cost)} invert long={long(now)} />
                 <Mini label="ACOS" value={pct(acos(now))} delta={change(acos(now), acos(prev))} invert long={long(now)} />
               </div>
@@ -110,17 +131,20 @@ export default async function AllBrandsPage({ searchParams }: { searchParams: Se
             { key: "name", label: "Brand" },
             { key: "cost", label: "Spend", format: "money" },
             { key: "sales", label: "Ad sales", format: "money" },
-            { key: "salesDelta", label: "Δ Sales", format: "delta", tone: "up" },
+            { key: "organicSales", label: "Organic sales", format: "money" },
             { key: "totalSales", label: "Total sales", format: "money" },
+            { key: "viewDelta", label: `Δ ${salesLabel(covered.length ? view : "ad")}`, format: "delta", tone: "up" },
             { key: "acos", label: "ACOS", format: "pct" },
             { key: "tacos", label: "TACOS", format: "pct" },
-            { key: "orders", label: "Orders", format: "int" },
+            { key: "orders", label: "Ad orders", format: "int" },
           ]}
           rows={rows.map(({ b, now, prev }) => ({
             name: b.name,
             ...now,
-            salesPrev: prev.sales,
-            salesDelta: change(now.sales, prev.sales),
+            organicSales: organicSales(now),
+            viewSales: salesOf(now, covered.length ? view : "ad"),
+            viewPrev: salesOf(prev, covered.length ? view : "ad"),
+            viewDelta: change(salesOf(now, covered.length ? view : "ad"), salesOf(prev, covered.length ? view : "ad")),
             acos: acos(now),
             tacos: tacos(now),
           }))}
@@ -131,7 +155,7 @@ export default async function AllBrandsPage({ searchParams }: { searchParams: Se
 }
 
 /** Six-figure amounts ($100,000.00+) get a smaller size so a card's three figures stay on one line. */
-const long = (t: { sales: number; cost: number }) => Math.max(t.sales, t.cost) >= 100_000;
+const long = (t: { sales: number; cost: number; totalSales?: number | null }) => Math.max(t.sales, t.cost, t.totalSales ?? 0) >= 100_000;
 
 function Mini({ label, value, delta, invert, long }: { label: string; value: string; delta: number | null; invert?: boolean; long?: boolean }) {
   return (

@@ -13,7 +13,7 @@ Registration now happens in the **Solution Provider Portal** (https://solutionpr
    - **Data access**: **Public developer**. The app serves several clients' seller accounts, which is what "public" means; it does not have to be listed in the Appstore.
    - **Roles**: tick only these three. None is a restricted (PII) role, so the review is the standard one (about 1–2 weeks). Ticking a restricted role (e.g. Direct-to-Consumer Shipping, Tax Invoicing) adds a security audit and a call with Amazon, and the app doesn't need one.
      - **Amazon Fulfillment**: inventory ledger by fulfillment center, reserved inventory.
-     - **Inventory and Order Tracking**: Amazon-fulfilled shipments (date, SKU, ship-to state, shipping FC). Without a restricted role Amazon leaves buyer names and addresses out of the report, and the app doesn't store them.
+     - **Inventory and Order Tracking**: total sales, units and orders by day, hour and product; Amazon-fulfilled shipments (date, SKU, ship-to state, shipping FC). Without a restricted role Amazon leaves buyer names and addresses out of the report, and the app doesn't store them.
      - **Brand Analytics**: Search Catalog Performance (search funnel by shipping speed, cart adds) and Sales & Traffic by ASIN (sessions, page views, units, Buy Box %) for the product funnel. Needs Brand Registry.
    - **Use cases**: see the text below.
    - **Security controls**: answer for how the team actually works. What the app itself does is listed below; questions about people and process (MFA on the team's accounts, who has access, incident response, staff training) only you can answer.
@@ -25,7 +25,7 @@ Registration now happens in the **Solution Provider Portal** (https://solutionpr
 > AmzCentric is an Amazon agency. AmzCentric OS is our internal workspace for the client brands we manage; it is not sold or listed for other companies. Each client authorizes the app from their own Seller Central account. We use read-only reports to show the client's FBA stock by fulfillment center, reserved inventory, Amazon-fulfilled shipments aggregated by ship-to state and fulfillment center, Brand Analytics search performance by shipping speed, and sales and traffic by product for a funnel of each product. This lets our account managers spot stock that is placed far from demand and protect Prime fast-delivery eligibility. The app makes no changes to the seller account. We do not request or store buyer names, addresses or other personal data.
 
 **What the app does, for the security answers:**
-- Read-only: it only requests reports (Reports API) and never writes to a seller account.
+- Read-only: it only requests reports (Reports API) and order totals (Sales API, no order or buyer details) and never writes to a seller account.
 - Each seller's refresh token is encrypted at rest with AES-256-GCM (`src/lib/crypto.ts`); the key is a Vercel environment variable, never in code.
 - LWA credentials live only in Vercel environment variables.
 - All traffic is HTTPS (Vercel). The database is Supabase Postgres with row-level security; only admins can connect seller accounts or see the connection list, and every connection is written to the audit log.
@@ -90,6 +90,7 @@ Run `supabase/migrations/0012_seller_central.sql` in the Supabase SQL editor (af
   - the last 28 days of shipments by state (once a day; Amazon allows 12 of these every 8 hours)
   - last week's Search Catalog Performance (Sunday–Saturday)
 - **Every 30 minutes** (`/api/cron/seller-central-poll`) it downloads finished reports.
+- **Every 30 minutes** (`/api/cron/seller-sales`, migration `0018_total_sales.sql`) it reads total sales by day, hour and product. The first run after linking reads two years.
 - Settings → Seller Central shows each brand's last report status, and **Sync now** (admins) runs both steps immediately.
 
 ## What Amazon doesn't provide
