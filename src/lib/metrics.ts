@@ -12,10 +12,13 @@ export type Totals = {
 
 export const ZERO: Totals = { impressions: 0, clicks: 0, cost: 0, sales: 0, orders: 0, units: 0, totalSales: null, totalOrders: null };
 
+/**
+ * Adds rows up. Total sales and orders are a total only when every row has them: with a day or a
+ * brand missing, TACOS and organic sales would compare all the ad figures with part of the sales.
+ */
 export function sum<T extends Partial<Totals>>(rows: T[]): Totals {
   const t: Totals = { ...ZERO };
-  let total: number | null = null;
-  let totalOrders: number | null = null;
+  const all = (key: "totalSales" | "totalOrders") => (rows.length && rows.every((r) => r[key] != null) ? rows.reduce((a, r) => a + Number(r[key]), 0) : null);
   for (const r of rows) {
     t.impressions += Number(r.impressions ?? 0);
     t.clicks += Number(r.clicks ?? 0);
@@ -23,11 +26,9 @@ export function sum<T extends Partial<Totals>>(rows: T[]): Totals {
     t.sales += Number(r.sales ?? 0);
     t.orders += Number(r.orders ?? 0);
     t.units += Number(r.units ?? 0);
-    if (r.totalSales != null) total = (total ?? 0) + Number(r.totalSales);
-    if (r.totalOrders != null) totalOrders = (totalOrders ?? 0) + Number(r.totalOrders);
   }
-  t.totalSales = total;
-  t.totalOrders = totalOrders;
+  t.totalSales = all("totalSales");
+  t.totalOrders = all("totalOrders");
   return t;
 }
 

@@ -4,6 +4,7 @@
  */
 import { addDays, eachDay, monthStart, todayUtc } from "@/lib/dates";
 import { sum, type Totals } from "@/lib/metrics";
+import type { HourSales } from "@/lib/sales/rules";
 import type {
   ActionEntry,
   Brand,
@@ -12,6 +13,7 @@ import type {
   DataSource,
   HourPoint,
   ProductRow,
+  ProductSales,
   SearchTermRow,
 } from "@/lib/data/types";
 
@@ -164,6 +166,9 @@ function campaignRange(b: DemoBrand, c: DemoCampaign, from: string, to: string):
 const HOUR_CURVE = [0.012, 0.008, 0.006, 0.005, 0.006, 0.011, 0.021, 0.032, 0.041, 0.047, 0.05, 0.053, 0.055, 0.054, 0.052, 0.051, 0.052, 0.056, 0.062, 0.068, 0.072, 0.066, 0.048, 0.026];
 const HOUR_SUM = HOUR_CURVE.reduce((a, b) => a + b, 0);
 
+/** This sample brand has no Seller Central totals yet, to see every page on ad sales alone. */
+const DEMO_ADS_ONLY = "bloomwell";
+
 export const demoSource: DataSource = {
   async listBrands() {
     return BRANDS.map((b): Brand => ({ slug: b.slug, name: b.name, profileCount: b.countries.length, countries: b.countries }));
@@ -177,6 +182,10 @@ export const demoSource: DataSource = {
       streamLastHour: new Date(Date.now() - 3600_000).toISOString(),
       spApiConnected: true,
       timezone: "UTC",
+      sales:
+        slug === DEMO_ADS_ONLY
+          ? { ready: false, note: "Total sales haven't arrived from Amazon yet. The first read runs within 30 minutes of connecting." }
+          : { ready: true, note: null },
     };
   },
 
@@ -185,6 +194,7 @@ export const demoSource: DataSource = {
     if (!b) return [];
     return eachDay(from, to).map((date): DailyPoint => {
       const t = sum(b.campaigns.map((c) => campaignDay(b, c, date)));
+      if (slug === DEMO_ADS_ONLY) return { date, ...t, totalSales: null, totalOrders: null };
       const lift = between(`${slug}:${date}:org`, 2.0, 2.5);
       return { date, ...t, totalSales: t.sales * lift, totalOrders: Math.round(t.orders * (lift * 0.62)) };
     });
@@ -258,6 +268,36 @@ export const demoSource: DataSource = {
     }));
   },
 
+  // The brand's total split over its products, some leaning on ads more than others.
+  async productSales(slug, from, to) {
+    const b = brandBySlug(slug);
+    if (!b || slug === DEMO_ADS_ONLY) return [];
+    const [ads, daily] = await Promise.all([demoSource.products(slug, from, to), demoSource.brandDaily(slug, from, to)]);
+    const total = sum(daily);
+    const weights = ads.map((p, i) => p.sales * [2.6, 1.9, 1.35, 2.2][i % 4]);
+    const all = weights.reduce((a, w) => a + w, 0) || 1;
+    return ads.map((p, i): ProductSales => {
+      const orders = Math.round(((total.totalOrders ?? 0) * weights[i]) / all);
+      return { asin: p.asin, totalSales: ((total.totalSales ?? 0) * weights[i]) / all, totalOrders: orders, totalUnits: Math.round(orders * 1.12) };
+    });
+  },
+
+  async hourlySales(slug, from, to) {
+    if (!brandBySlug(slug) || slug === DEMO_ADS_ONLY) return [];
+    const today = todayUtc();
+    const nowHour = new Date().getUTCHours();
+    const days = await Promise.all(eachDay(from, to).map(async (date) => ({ date, hours: await demoSource.hourly(slug, date) })));
+    return days.flatMap(({ date, hours }) =>
+      hours
+        .filter((h) => date < today || h.hour < nowHour)
+        .map((h): HourSales => {
+          const lift = between(`${slug}:${date}:${h.hour}:org`, 1.7, 2.8);
+          const orders = Math.round(h.orders * lift);
+          return { date, hour: h.hour, sales: h.sales * lift, orders, units: Math.round(orders * 1.1) };
+        }),
+    );
+  },
+
   async hourly(slug, day) {
     const b = brandBySlug(slug);
     if (!b) return [];
@@ -310,7 +350,7 @@ export const demoSource: DataSource = {
     const prev = sum(b.campaigns.map((c) => campaignRange(b, c, addDays(to, -29), to)));
     return {
       month: monthStart(month),
-      salesTarget: Math.round((prev.sales * 2.25 * 1.08) / 1000) * 1000,
+      salesTarget: Math.round((prev.sales * (slug === DEMO_ADS_ONLY ? 1 : 2.25) * 1.08) / 1000) * 1000,
       spendBudget: Math.round((prev.cost * 1.05) / 500) * 500,
       acosTarget: 0.28,
     };

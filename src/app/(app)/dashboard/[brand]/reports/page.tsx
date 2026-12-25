@@ -1,14 +1,17 @@
 import { cookies } from "next/headers";
 import { Card, CardHeader, Kpi, PageHeader, Segmented } from "@/components/ui";
-import { Legend, SalesSpendChart } from "@/components/charts";
+import { Legend, ORGANIC, SalesSpendChart } from "@/components/charts";
 import { DataTable, type Column } from "@/components/data-table";
 import { RangePicker } from "@/components/date-range";
+import { SalesNote } from "@/components/sales-notes";
+import { SalesViewSwitch } from "@/components/sales-view";
 import { WeekStartSelect } from "@/components/week-start";
 import { data } from "@/lib/data";
 import { addDays, customRange, daysBetween } from "@/lib/dates";
 import { money, pct } from "@/lib/format";
 import { change, sum } from "@/lib/metrics";
-import { brandClock, getBrandOr404, param, type BrandParams, type SearchParams } from "@/lib/page";
+import { salesLabel } from "@/lib/sales/view";
+import { brandClock, chosenSalesView, getBrandOr404, param, type BrandParams, type SearchParams } from "@/lib/page";
 import {
   DEFAULT_COUNT,
   DEFAULT_WEEK_START,
@@ -59,6 +62,11 @@ export default async function ReportsPage({ params, searchParams }: { params: Br
   const t = report.total;
   const hasSpApi = t.totalSales != null;
 
+  // The chart shows total or organic when every period has it; the newest may still be arriving.
+  const charted = report.rows.every((r) => r.totalSales != null);
+  const view = charted ? await chosenSalesView() : "ad";
+  const word = view === "ad" ? "PPC sales" : salesLabel(view);
+
   const base = `/dashboard/${slug}/reports`;
   const keep = { period, ws: String(ws) };
   const unitWord = period === "daily" ? "days" : period === "weekly" ? "weeks" : "months";
@@ -76,6 +84,7 @@ export default async function ReportsPage({ params, searchParams }: { params: Br
     { key: "organicOrders", label: "Organic orders", format: "int", tag: SP },
     { key: "totalSales", label: "Total sales", format: "money2", tag: SP },
     { key: "ppcSales", label: "PPC sales", format: "money2" },
+    { key: "organicSales", label: "Organic sales", format: "money2", tag: SP },
     { key: "ppcSpend", label: "PPC spend", format: "money2" },
     { key: "clicks", label: "Clicks", format: "int" },
     { key: "organicRatio", label: "Organic ratio", format: "pct", tag: SP },
@@ -115,35 +124,46 @@ export default async function ReportsPage({ params, searchParams }: { params: Br
             active: !custom && n === count,
           }))}
         />
-        {period === "weekly" && <WeekStartSelect value={ws} cookie={WEEK_START_COOKIE} />}
+        <div className="flex flex-wrap items-center gap-3">
+          <SalesViewSwitch value={view} available={charted} />
+          {period === "weekly" && <WeekStartSelect value={ws} cookie={WEEK_START_COOKIE} />}
+        </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Kpi size="sm" label="Total sales" value={t.totalSales == null ? "—" : money(t.totalSales)} delta={change(t.totalSales, prev.totalSales)} sub={hasSpApi ? undefined : "Needs SP-API"} />
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        <Kpi size="sm" label="Total sales" value={t.totalSales == null ? "—" : money(t.totalSales)} delta={change(t.totalSales, prev.totalSales)} sub={hasSpApi ? undefined : "Not available for every day"} />
         <Kpi size="sm" label="PPC sales" value={money(t.ppcSales)} delta={change(t.ppcSales, prev.ppcSales)} />
+        <Kpi size="sm" label="Organic sales" value={money(t.organicSales)} delta={change(t.organicSales, prev.organicSales)} sub={t.totalSales ? `${pct((t.organicSales ?? 0) / t.totalSales, 0)} of total sales` : undefined} />
         <Kpi size="sm" label="PPC spend" value={money(t.ppcSpend)} delta={change(t.ppcSpend, prev.ppcSpend)} invert />
         <Kpi size="sm" label="ACOS" value={pct(t.acos)} delta={change(t.acos, prev.acos)} invert />
-        <Kpi size="sm" label="TACOS" value={pct(t.tacos)} delta={change(t.tacos, prev.tacos)} invert sub={hasSpApi ? undefined : "Needs SP-API"} />
+        <Kpi size="sm" label="TACOS" value={pct(t.tacos)} delta={change(t.tacos, prev.tacos)} invert sub={hasSpApi ? undefined : "Not available for every day"} />
         <Kpi size="sm" label="PPC orders" value={t.ppcOrders.toLocaleString()} delta={change(t.ppcOrders, prev.ppcOrders)} sub={t.totalOrders == null ? undefined : `of ${t.totalOrders.toLocaleString()} total`} />
+        <Kpi size="sm" label="Organic orders" value={t.organicOrders == null ? "—" : t.organicOrders.toLocaleString()} delta={change(t.organicOrders, prev.organicOrders)} />
         <Kpi size="sm" label="Avg CPC" value={money(t.cpc, 2)} delta={change(t.cpc, prev.cpc)} invert />
         <Kpi size="sm" label="PPC CVR" value={pct(t.cvr)} delta={change(t.cvr, prev.cvr)} />
       </div>
 
       <Card className="mt-4">
         <CardHeader
-          title={`PPC sales vs spend by ${period === "daily" ? "day" : period === "weekly" ? "week" : "month"}`}
+          title={`${word} vs spend by ${period === "daily" ? "day" : period === "weekly" ? "week" : "month"}`}
           sub={`Changes compare with the ${days} days before ${custom ? "this range" : `these ${report.rows.length} ${unitWord}`}`}
           right={
             <Legend
               items={[
-                { label: "PPC sales", color: "#000f22" },
+                { label: view === "organic" ? "Organic sales" : "PPC sales", color: view === "organic" ? ORGANIC : "#000f22" },
+                ...(view === "total" ? [{ label: "Organic sales (stacked: top edge = total)", color: ORGANIC }] : []),
                 { label: "PPC spend", color: "#f8a42e" },
               ]}
             />
           }
         />
         <div className="px-4 pt-4 pb-2">
-          <SalesSpendChart data={report.rows.map((r) => ({ date: r.start, sales: r.ppcSales, cost: r.ppcSpend }))} salesLabel="PPC sales" />
+          <SalesSpendChart
+            data={report.rows.map((r) => ({ date: r.start, cost: r.ppcSpend, sales: view === "organic" ? r.organicSales : r.ppcSales, organic: r.organicSales }))}
+            salesLabel={word}
+            organic={view === "organic"}
+            split={view === "total"}
+          />
         </div>
       </Card>
 
@@ -152,8 +172,8 @@ export default async function ReportsPage({ params, searchParams }: { params: Br
           title="Report"
           sub={
             hasSpApi
-              ? `${period === "weekly" ? `Weeks run ${WEEKDAYS[ws]}–${WEEKDAYS[(ws + 6) % 7]}. ` : ""}Organic = total − PPC orders.`
-              : `${period === "weekly" ? `Weeks run ${WEEKDAYS[ws]}–${WEEKDAYS[(ws + 6) % 7]}. ` : ""}Columns tagged SP-API fill in once Seller Central is connected.`
+              ? `${period === "weekly" ? `Weeks run ${WEEKDAYS[ws]}–${WEEKDAYS[(ws + 6) % 7]}. ` : ""}Organic = total − PPC.`
+              : `${period === "weekly" ? `Weeks run ${WEEKDAYS[ws]}–${WEEKDAYS[(ws + 6) % 7]}. ` : ""}Columns tagged SP-API stay empty for periods where a day of total sales is missing.`
           }
         />
         <DataTable
@@ -167,6 +187,7 @@ export default async function ReportsPage({ params, searchParams }: { params: Br
             sum: ["totalOrders", "ppcOrders", "organicOrders", "totalSales", "ppcSales", "ppcSpend", "clicks"],
             // SP-API totals only when every period has them (a half-loaded period isn't a total).
             strict: ["totalOrders", "organicOrders", "totalSales"],
+            minus: { organicSales: ["totalSales", "ppcSales"] },
             ratio: {
               organicRatio: ["organicOrders", "totalOrders"],
               ppcRatio: ["ppcOrders", "totalOrders"],
@@ -178,6 +199,7 @@ export default async function ReportsPage({ params, searchParams }: { params: Br
           }}
         />
       </Card>
+      <SalesNote status={clock.status.sales} className="mt-3" />
     </>
   );
 }

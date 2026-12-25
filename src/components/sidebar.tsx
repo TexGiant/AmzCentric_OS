@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useId, useState, useTransition } from "react";
@@ -15,6 +16,7 @@ import {
   Boxes,
   ChevronDown,
   Clock,
+  Coins,
   Database,
   GitCompareArrows,
   LayoutGrid,
@@ -29,19 +31,21 @@ import {
   Megaphone,
   Menu,
   Package,
+  PanelLeft,
   PlugZap,
   Search,
   ShieldCheck,
   Store,
   Tags,
   Target,
+  Receipt,
   ScrollText,
   UserCheck,
   Users,
   X,
 } from "lucide-react";
-import { Avatar, cn, Logo, selectClass } from "@/components/ui";
-import { isSectionOpen, loadPinned, savePinned, toggleSection, type NavSections } from "@/lib/nav-sections";
+import { cn, Logo, selectClass } from "@/components/ui";
+import { MENU_DOCKED_COOKIE, isSectionOpen, loadPinned, savePinned, toggleSection, type NavSections } from "@/lib/nav-sections";
 import type { AccessSummary, Perm } from "@/lib/rbac";
 
 type Brand = { slug: string; name: string; countries: string[] };
@@ -56,6 +60,7 @@ export function Sidebar({
   signOut,
   demoUsers,
   switchDemoUser,
+  initialDocked,
 }: {
   /** Only the brands this person may see (filtered on the server). */
   brands: Brand[];
@@ -65,6 +70,8 @@ export function Sidebar({
   /** Dev-only sample users (demo mode). */
   demoUsers?: Array<{ id: string; label: string; active: boolean }>;
   switchDemoUser?: (form: FormData) => Promise<void>;
+  /** Wide screens: keep the menu beside the page instead of behind the ☰ button. */
+  initialDocked: boolean;
 }) {
   const email = access.email;
   const isAdmin = access.admin;
@@ -73,6 +80,19 @@ export function Sidebar({
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [docked, setDocked] = useState(initialDocked);
+  const dock = (next: boolean) => {
+    setDocked(next);
+    setOpen(false);
+    // A cookie, so the server lays the page out right on the first paint.
+    document.cookie = `${MENU_DOCKED_COOKIE}=${next ? "1" : "0"}; path=/; max-age=31536000; samesite=lax`;
+  };
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
   const [switching, startSwitch] = useTransition();
   const [pendingBrand, setPendingBrand] = useState<string | null>(null);
   const [sections, setSections] = useState<NavSections>({ pinned: [], closedHere: null });
@@ -87,6 +107,14 @@ export function Sidebar({
   const match = pathname.match(/^\/dashboard\/([^/]+)/);
   const current = brands.find((b) => b.slug === match?.[1]) ?? null;
   const slug = current?.slug ?? brands[0]?.slug;
+
+  const home: Item[] = ([
+    { href: "/dashboard", label: "All Brands", icon: BarChart3, exact: true },
+    { href: "/tasks", label: "My Tasks", icon: ListTodo, perm: "tasks.view" },
+    { href: "/team", label: "Team board", icon: MessagesSquare, perm: "tasks.view" },
+    { href: "/me", label: "My Day", icon: CalendarCheck, perm: "hr.self" },
+    { href: "/hr", label: "HR", icon: UserCheck, perm: "hr.manage" },
+  ] as Item[]).filter(allowed);
 
   const groups: Array<{ label: string; items: Item[] }> = slug
     ? [
@@ -113,6 +141,8 @@ export function Sidebar({
             { href: `/dashboard/${slug}/products`, label: "Products", icon: Package, perm: "products" },
             { href: `/dashboard/${slug}/funnel`, label: "Product funnel", icon: Filter, perm: "products" },
             { href: `/dashboard/${slug}/inventory`, label: "Stock & Prime", icon: Boxes, perm: "catalog_inventory" },
+            { href: `/dashboard/${slug}/profit`, label: "Profit", icon: Coins, perm: "fees" },
+            { href: `/dashboard/${slug}/fees`, label: "Amazon fees", icon: Receipt, perm: "fees" },
           ],
         },
         {
@@ -145,6 +175,37 @@ export function Sidebar({
 
   const isActive = (href: string, exact?: boolean) => (exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`));
 
+  const brandPicker = (
+    <div className="relative">
+      <select
+        aria-label="Brand"
+        value={switching && pendingBrand !== null ? pendingBrand : (current?.slug ?? "")}
+        onChange={(e) => {
+          const slug = e.target.value;
+          setPendingBrand(slug);
+          startNavigation();
+          startSwitch(() => router.push(slug ? `/dashboard/${slug}` : "/dashboard"));
+        }}
+        aria-busy={switching}
+        className={cn(selectClass, "font-semibold", switching && "border-brand text-muted")}
+      >
+        <option value="">All brands</option>
+        {brands.map((b) => (
+          <option key={b.slug} value={b.slug}>
+            {b.name}
+            {b.countries.length ? ` · ${b.countries.join(", ")}` : ""}
+          </option>
+        ))}
+      </select>
+      {switching && (
+        <span className="pointer-events-none absolute top-1/2 right-9 flex -translate-y-1/2 items-center gap-1.5 text-xs font-bold text-brand-ink">
+          <Loader2 className="size-3.5 animate-spin" strokeWidth={2} />
+          Loading
+        </span>
+      )}
+    </div>
+  );
+
   const sectionProps = (label: string, items: Item[]) => {
     const active = items.some((i) => isActive(i.href, i.exact));
     return {
@@ -166,9 +227,11 @@ export function Sidebar({
           <Logo size="nav" />
         </Link>
         <button
-          className="absolute top-5 right-2.5 rounded-lg p-1 text-muted hover:bg-surface lg:hidden"
-          onClick={() => setOpen(false)}
+          className="absolute top-5 right-2.5 rounded-lg p-1 text-muted hover:bg-surface"
+          // Open over the page: close it. Kept beside the page: put it back behind the ☰ button.
+          onClick={() => (open ? setOpen(false) : dock(false))}
           aria-label="Close menu"
+          title="Close menu"
         >
           <X className="size-5" strokeWidth={STROKE} />
         </button>
@@ -177,44 +240,16 @@ export function Sidebar({
       <div className="px-4">
         <label className="block">
           <span className="mb-2 block px-3 text-[11px] font-bold tracking-[0.14em] text-faint uppercase">Brand</span>
-          <div className="relative">
-          <select
-            value={switching && pendingBrand !== null ? pendingBrand : (current?.slug ?? "")}
-            onChange={(e) => {
-              const slug = e.target.value;
-              setPendingBrand(slug);
-              startNavigation();
-              startSwitch(() => router.push(slug ? `/dashboard/${slug}` : "/dashboard"));
-            }}
-            aria-busy={switching}
-            className={cn(selectClass, "font-semibold", switching && "border-brand text-muted")}
-          >
-            <option value="">All brands</option>
-            {brands.map((b) => (
-              <option key={b.slug} value={b.slug}>
-                {b.name}
-                {b.countries.length ? ` · ${b.countries.join(", ")}` : ""}
-              </option>
-            ))}
-          </select>
-          {switching && (
-            <span className="pointer-events-none absolute top-1/2 right-9 flex -translate-y-1/2 items-center gap-1.5 text-xs font-bold text-brand-ink">
-              <Loader2 className="size-3.5 animate-spin" strokeWidth={2} />
-              Loading
-            </span>
-          )}
-          </div>
+          {brandPicker}
         </label>
       </div>
 
       <nav className="mt-5 flex-1 space-y-1 overflow-y-auto px-4 pb-6">
-        <div className="mb-3">
-          <NavItem href="/dashboard" label="All Brands" icon={BarChart3} active={pathname === "/dashboard"} />
-          {perms.has("tasks.view") && <NavItem href="/tasks" label="My Tasks" icon={ListTodo} active={pathname === "/tasks" || pathname.startsWith("/tasks/")} />}
-          {perms.has("tasks.view") && <NavItem href="/team" label="Team board" icon={MessagesSquare} active={pathname === "/team" || pathname.startsWith("/team/")} />}
-          {perms.has("hr.self") && <NavItem href="/me" label="My Day" icon={CalendarCheck} active={pathname === "/me"} />}
-          {perms.has("hr.manage") && <NavItem href="/hr" label="HR" icon={UserCheck} active={pathname === "/hr"} />}
-        </div>
+        <Section {...sectionProps("Home", home)}>
+          {home.map((i) => (
+            <NavItem key={i.href} {...i} active={isActive(i.href, i.exact)} />
+          ))}
+        </Section>
         {brands.length === 0 && (
           <p className="rounded-lg bg-surface px-3 py-2.5 text-xs text-muted">No brands assigned to you yet. Ask an admin to add you to a brand.</p>
         )}
@@ -233,6 +268,16 @@ export function Sidebar({
       </nav>
 
       <div className="border-t border-line px-4 py-4">
+        {!docked && (
+          <button
+            type="button"
+            onClick={() => dock(true)}
+            className="mb-3 hidden h-9 w-full items-center gap-3 rounded-lg px-3 text-xs font-semibold text-muted hover:bg-surface hover:text-ink lg:flex"
+          >
+            <PanelLeft className="size-4" strokeWidth={STROKE} />
+            Keep menu open
+          </button>
+        )}
         {demo && <div className="mb-3 rounded-lg bg-gold-100 px-3 py-2 text-xs font-bold text-gold-800">Demo data: connect Supabase to go live</div>}
         {demo && demoUsers && switchDemoUser && (
           <form action={switchDemoUser} className="mb-3">
@@ -255,11 +300,13 @@ export function Sidebar({
           </form>
         )}
         <div className="flex items-center gap-3 px-1">
-          <Avatar email={email} />
+          <span className="inline-grid size-9 shrink-0 place-items-center rounded-full border border-line bg-white">
+            <Image src="/brand/amzcentric-mark.png" alt="" width={168} height={154} className="h-[18px] w-auto" />
+          </span>
           <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink-2" title={email}>
             {email}
           </span>
-          {perms.has("tasks.view") && (
+          {docked && perms.has("tasks.view") && (
             <span className="hidden lg:block">
               <NotificationBell desktop />
             </span>
@@ -283,20 +330,40 @@ export function Sidebar({
 
   return (
     <>
-      <div className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-line bg-surface/90 px-4 backdrop-blur lg:hidden">
-        <Logo size="sm" />
-        <div className="flex items-center gap-1">
-          {perms.has("tasks.view") && <NotificationBell desktop={false} />}
-          <button onClick={() => setOpen(true)} aria-label="Open menu" className="rounded-lg p-2 text-ink hover:bg-canvas">
-            <Menu className="size-5" strokeWidth={STROKE} />
-          </button>
-        </div>
+      {/* The layout reads data-docked to make room for the menu or for this bar. */}
+      <div
+        data-docked={docked}
+        className={cn(
+          "peer sticky top-0 z-30 flex h-16 items-center gap-2 border-b border-line bg-surface/90 px-4 backdrop-blur",
+          docked && "lg:hidden",
+        )}
+      >
+        <button onClick={() => setOpen(true)} aria-label="Open menu" aria-expanded={open} title="Menu" className="rounded-lg p-2 text-ink hover:bg-canvas">
+          <Menu className="size-5" strokeWidth={STROKE} />
+        </button>
+        <Link href="/dashboard" aria-label="AmzCentric OS home">
+          <Logo size="sm" />
+        </Link>
+        <div className="ml-4 hidden w-60 lg:block">{brandPicker}</div>
+        {perms.has("tasks.view") && (
+          <div className="ml-auto">
+            <span className="lg:hidden">
+              <NotificationBell desktop={false} />
+            </span>
+            {!docked && (
+              <span className="hidden lg:block">
+                <NotificationBell desktop inTopBar />
+              </span>
+            )}
+          </div>
+        )}
       </div>
-      {open && <div className="fixed inset-0 z-40 bg-navy-800/45 backdrop-blur-[4px] lg:hidden" onClick={() => setOpen(false)} />}
+      {open && <div className="fixed inset-0 z-40 bg-navy-800/45 backdrop-blur-[4px]" onClick={() => setOpen(false)} />}
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-50 w-[248px] overflow-hidden border-r border-line bg-canvas transition-transform duration-200 lg:translate-x-0",
-          open ? "translate-x-0" : "-translate-x-full",
+          "fixed inset-y-0 left-0 z-50 w-[248px] overflow-hidden border-r border-line bg-canvas transition-[transform,visibility] duration-200",
+          open ? "visible translate-x-0" : "invisible -translate-x-full",
+          docked && "lg:visible lg:translate-x-0",
         )}
       >
         {nav}

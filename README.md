@@ -3,7 +3,7 @@
 Internal Amazon advertising analytics for AmzCentric. One login for the team, one workspace per client brand, with data pulled from the Amazon Ads API (daily reports) and Amazon Marketing Stream (hourly, through SQS) automatically.
 
 - **Overview**: Today (live) / Yesterday / 7 / 14 / 30-day cards, a sales vs. spend trend with logged actions marked on it, and an "Attention required" list
-- **Reports**: the team's reporting sheet by day, week (any start day) or month, with a totals row, chart, CSV export and custom ranges. Total orders / total sales and the ratios built on them (organic orders, organic & PPC ratio, TACOS) are tagged SP-API and stay empty until Seller Central is connected (`daily_analytics.total_orders` / `total_sales`, migration 0006)
+- **Reports**: the team's reporting sheet by day, week (any start day) or month, with a totals row, chart, CSV export and custom ranges. Total orders / total sales and the ratios built on them (organic orders, organic & PPC ratio, TACOS) are tagged SP-API and stay empty until Seller Central is connected (`sales_daily`, migration 0018)
 - **What Changed**: this week vs. last, with every campaign and ASIN mover tagged with its driver (traffic, conversion, order value, paused) and any logged action
 - **Every table**: a totals row (counts and money added up; ACOS, CVR, CTR and CPC blended, e.g. total spend ÷ total sales; Δ columns vs the prior period), a Filters panel (min/max on any number column, pick-lists for Type, State, Match, Driver…) with removable chips, a Columns picker (remembered per table), and CSV export of exactly what's filtered and shown
 - **Campaigns / Search Terms / Products**: sortable, searchable, CSV export, 7–90 day presets or any custom from–to range (compared with the same number of days before it). Search terms have Wasted spend, Winners and Harvest views
@@ -74,6 +74,7 @@ Marketing Stream ──SNS──► SQS ──(every 10 min)──► stream_tra
 | `/settings/seller-central` | session, Admin | Connect Seller Central, link brands, FC regions, sync status |
 | `/api/spapi/authorize` → Amazon → `/api/spapi/login` → `/api/spapi/callback` | session, Admin | Seller Central (SP-API) authorization |
 | `/api/cron/seller-central` · `seller-central-poll` | `CRON_SECRET` bearer | Request SP-API reports daily; collect them every 30 min |
+| `/api/cron/seller-sales` | `CRON_SECRET` bearer | Read total sales by day, hour and product every 30 min |
 | `/team`, `/team/[id]` | session (board members, admins) | Team board: chat, team meeting, transcripts → tasks |
 | `/api/team/[id]/messages` | session (board members, admins) | Team chat: poll for new messages, post one |
 | `/api/cron/task-emails` | `CRON_SECRET` bearer | Every 15 min: task email retries, morning digest, team meeting reminders |
@@ -240,6 +241,16 @@ Setup: `docs/seller-central-setup.md` (SP-API app registration, Vercel env vars,
 - **Regions:** Pacific, Mountain, Central, Midwest, Southeast, Northeast (state lists in `src/lib/stock/rules.ts`). A FC's region comes from its airport-code prefix; admins correct unknown FCs in Settings → Seller Central.
 - Rules and tests: `src/lib/stock/rules.ts`, `tests/regional-stock.test.mjs`. Client and sync: `src/lib/spapi/`.
 
+## Total, ad and organic sales
+
+Run `supabase/migrations/0018_total_sales.sql` once (after 0015). Until then every page shows ad sales only.
+
+- **Source:** the Sales API's `getOrderMetrics` (Inventory and Order Tracking role, every region): everything ordered, before refunds. Every 30 minutes `/api/cron/seller-sales` reads each linked brand's account by day (two years on the first run, then the last 35 days) and by hour, then its products by day (one call per product, once a day). It is the only source for sales by order date.
+- **The switch** (Total / Ad / Organic) on All brands, Overview, Products, Reports and Hourly changes the headline sales figure, its change and the chart. It is saved in a cookie, so it holds on every page. ACOS always uses ad sales and TACOS total sales. Goals use total sales when available. Campaigns, search terms and the Action Log's before/after are ad sales: Amazon has no organic figure for a campaign.
+- **Organic = total − ad sales** for the period, never below 0. It is an estimate, because Amazon credits an ad with sales up to 7 days after the click (14 for Sponsored Brands and Display).
+- **When there is no total:** the page falls back to ad sales and says why. A period has a total only when every day, and every enabled marketplace of the brand, has one. A seller account linked to two brands gives neither a total (Amazon doesn't split it), only products.
+- Rules and tests: `src/lib/sales/`, `tests/total-sales.test.mjs`.
+
 ## Product funnel (ads vs organic)
 
 Run `supabase/migrations/0015_product_funnel.sql` once (after 0012). Page: Brand → Products & market → Product funnel.
@@ -308,7 +319,7 @@ npm run build
 
 ## Roadmap
 
-- **SP-API** (in approval): Sales & Traffic report into `daily_analytics.total_sales/sessions` (enables real TACOS and total-sales goals), FBA/AWD inventory with days of cover, Search Query Performance
+- **SP-API**: FBA/AWD inventory with days of cover, Search Query Performance
 - Weekly client report built from the numbers, the action log and the week's meeting (print/PDF)
 - Google SSO for `@amzcentric.com`
 - Budget-usage Stream dataset into an "out of budget" alert

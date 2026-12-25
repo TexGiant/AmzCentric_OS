@@ -13,8 +13,9 @@ export async function GET(req: Request) {
   if (!isCronAuthorized(req)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!spConfigured()) return NextResponse.json({ ok: true, skipped: "SP-API app not configured" });
   try {
-    const requested = await requestSellerReports();
-    const polled = await pollSellerReports({ deadline: deadlineFrom(maxDuration) });
+    const deadline = deadlineFrom(maxDuration);
+    const requested = await requestSellerReports({ deadline });
+    const polled = await pollSellerReports({ deadline });
     await audit({ action: "seller.reports", via: "system", target: "seller-central", detail: { requested: requested.requested, stored: polled.stored, errors: requested.errors.length + polled.errors.length } });
     return NextResponse.json({ requested, polled });
   } catch (e) {

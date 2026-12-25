@@ -244,7 +244,7 @@ function ago(iso: string): string {
  * you come back to the tab. `desktop` instances only run on wide screens, the other only on
  * narrow ones, so exactly one polls.
  */
-export function NotificationBell({ desktop }: { desktop: boolean }) {
+export function NotificationBell({ desktop, inTopBar = false }: { desktop: boolean; inTopBar?: boolean }) {
   const router = useRouter();
   const [on, setOn] = useState(false);
   const [open, setOpen] = useState(false);
@@ -327,7 +327,7 @@ export function NotificationBell({ desktop }: { desktop: boolean }) {
           <div
             className={cn(
               "fixed z-[61] flex max-h-[75vh] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl",
-              desktop ? "bottom-4 left-[256px] w-[400px]" : "inset-x-3 top-[68px]",
+              desktop ? (inTopBar ? "top-[68px] right-4 w-[400px]" : "bottom-4 left-[256px] w-[400px]") : "inset-x-3 top-[68px]",
             )}
             role="dialog"
             aria-label="Notifications"

@@ -12,8 +12,14 @@ export default function AppError({ error, reset }: { error: Error & { digest?: s
   return (
     <Card>
       <Empty icon={<AlertTriangle className="size-8" strokeWidth={1.5} />} title="This page couldn’t load">
-        The data took too long or something went wrong on our side. Try again; if it keeps happening, send the account lead
-        this reference{error.digest ? <> : <code className="rounded bg-canvas px-1.5 py-0.5 font-mono text-xs text-ink">{error.digest}</code></> : "."}
+        The data took too long or something went wrong on our side. Try again; if it keeps happening,{" "}
+        {error.digest ? (
+          <>
+            send the account lead this reference: <code className="rounded bg-canvas px-1.5 py-0.5 font-mono text-xs text-ink">{error.digest}</code>
+          </>
+        ) : (
+          "tell the account lead which page this is and what you pressed just before."
+        )}
         <div className="mt-5 flex justify-center">
           <button onClick={reset} className={buttonClass.primary}>
             <RotateCw strokeWidth={1.5} /> Try again

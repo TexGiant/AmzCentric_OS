@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Totals } from "@/lib/metrics";
 import type { ProductInfo } from "@/lib/products/rules";
+import { salesStatus, type HourSales } from "@/lib/sales/rules";
 import type {
   ActionEntry,
   Brand,
@@ -13,6 +14,7 @@ import type {
   Goal,
   HourPoint,
   ProductRow,
+  ProductSales,
   SearchTermRow,
 } from "@/lib/data/types";
 
@@ -30,6 +32,9 @@ function totals(r: Row): Totals {
   };
 }
 
+/** Table or function from a migration that hasn't been run yet. */
+const MISSING = new Set(["42P01", "42883", "PGRST205", "PGRST202"]);
+
 type GetDb = () => Promise<SupabaseClient> | SupabaseClient;
 
 async function rpcWith(getDb: GetDb, fn: string, args: Record<string, unknown>): Promise<Row[]> {
@@ -46,6 +51,12 @@ async function rpcWith(getDb: GetDb, fn: string, args: Record<string, unknown>):
  */
 export function makeSupabaseSource(getDb: GetDb): DataSource {
   const rpc = (fn: string, args: Record<string, unknown>) => rpcWith(getDb, fn, args);
+  /** Total sales are an extra: before migration 0018 the pages work on ad sales alone. */
+  const salesRpc = async (fn: string, args: Record<string, unknown>): Promise<Row[]> => {
+    const { data, error } = await (await getDb()).rpc(fn, args);
+    if (error && !MISSING.has(error.code)) throw new Error(`${fn}: ${error.message}`);
+    return (data ?? []) as Row[];
+  };
   return {
   async listBrands() {
     const db = await getDb();
@@ -67,15 +78,17 @@ export function makeSupabaseSource(getDb: GetDb): DataSource {
 
   async brandStatus(brand) {
     const db = await getDb();
-    const [{ count }, through, campaigns, stream, spLink] = await Promise.all([
+    const [{ count }, through, campaigns, stream, spLink, sales] = await Promise.all([
       db.from("amazon_profiles").select("profile_id", { count: "exact", head: true }).eq("brand_slug", brand).eq("enabled", true),
       db.rpc("brand_data_through", { p_brand: brand }),
-      db.from("amazon_profiles").select("profile_id, timezone").eq("brand_slug", brand).eq("enabled", true),
+      db.from("amazon_profiles").select("profile_id, timezone, marketplace_id, country_code").eq("brand_slug", brand).eq("enabled", true),
       // Raw Stream tables are admin-only under RLS; this function checks the brand itself.
       db.rpc("brand_stream_last_hour", { p_brand: brand }),
       // Seller Central link (table from migration 0012; before that the error just reads as "not connected").
       db.from("brand_sp_links").select("brand_slug").eq("brand_slug", brand).maybeSingle(),
+      db.from("sales_sync").select("marketplace_id, from_date, through_date, problem").eq("brand_slug", brand).eq("asin", ""),
     ]);
+    if (sales.error && !MISSING.has(sales.error.code)) console.error(`sales status for ${brand} failed`, sales.error);
     const streamLastHour = (stream.data as string | null) ?? null;
     return {
       profiles: count ?? 0,
@@ -83,6 +96,11 @@ export function makeSupabaseSource(getDb: GetDb): DataSource {
       streamLastHour,
       spApiConnected: !!spLink.data,
       timezone: (campaigns.data?.[0]?.timezone as string) ?? "America/Los_Angeles",
+      sales: salesStatus(
+        !!spLink.data,
+        (campaigns.data ?? []).map((p) => ({ marketplace: p.marketplace_id as string | null, country: p.country_code as string | null })),
+        (sales.data ?? []).map((s) => ({ marketplace: s.marketplace_id as string, from: s.from_date, through: s.through_date, problem: s.problem })),
+      ),
     };
   },
 
@@ -147,6 +165,16 @@ export function makeSupabaseSource(getDb: GetDb): DataSource {
       }
       if ((data ?? []).length < 1000) return out;
     }
+  },
+
+  async productSales(brand, from, to) {
+    const rows = await salesRpc("product_sales", { p_brand: brand, p_from: from, p_to: to });
+    return rows.map((r): ProductSales => ({ asin: String(r.asin), totalSales: n(r.sales), totalOrders: n(r.orders), totalUnits: n(r.units) }));
+  },
+
+  async hourlySales(brand, from, to) {
+    const rows = await salesRpc("brand_sales_hourly", { p_brand: brand, p_from: from, p_to: to });
+    return rows.map((r): HourSales => ({ date: String(r.date), hour: n(r.hour), sales: n(r.sales), orders: n(r.orders), units: n(r.units) }));
   },
 
   async hourly(brand, day) {

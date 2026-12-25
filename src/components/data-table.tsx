@@ -39,6 +39,8 @@ export type TotalsSpec = {
   label?: string;
   /** Columns to add up. */
   sum?: string[];
+  /** column → [whole, part]: the summed whole minus the summed part, never below 0 (organic = total − ad sales). */
+  minus?: Record<string, [string, string]>;
   /** column → [numerator, denominator], both summed over the rows. */
   ratio?: Record<string, [string, string]>;
   /** column → change of a summed value (or ratio) now vs prior: { now: [num, den?], prev: [num, den?] }. */
@@ -82,9 +84,10 @@ function describe(c: Column, f: Filter): string {
 
 const active = (f: Filter | undefined) => !!f && (f.kind === "set" ? f.values.length > 0 : f.min.trim() !== "" || f.max.trim() !== "");
 
-function computeTotals(rows: Row[], spec: TotalsSpec): Row {
+export function computeTotals(rows: Row[], spec: TotalsSpec): Row {
   const keys = new Set<string>(spec.sum ?? []);
   for (const [a, b] of Object.values(spec.ratio ?? {})) keys.add(a).add(b);
+  for (const [a, b] of Object.values(spec.minus ?? {})) keys.add(a).add(b);
   for (const c of Object.values(spec.change ?? {})) [...c.now, ...c.prev].forEach((k) => k && keys.add(k));
   const tot: Record<string, number | null> = {};
   const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -94,6 +97,10 @@ function computeTotals(rows: Row[], spec: TotalsSpec): Row {
     // Nothing to add up, or a strict value missing on some row → no total.
     tot[k] = present.length === 0 || (spec.strict?.includes(k) && present.length !== vals.length) ? null : present.reduce((a, v) => a + v, 0);
   }
+  for (const [k, [whole, part]] of Object.entries(spec.minus ?? {})) {
+    const a = tot[whole];
+    tot[k] = a == null ? null : Math.max(0, a - (tot[part] ?? 0));
+  }
   const val = ([n, d]: [string, string?]) => {
     const a = tot[n];
     if (!d) return a;
@@ -101,7 +108,7 @@ function computeTotals(rows: Row[], spec: TotalsSpec): Row {
     return a == null || b == null || b <= 0 ? null : a / b;
   };
   const out: Row = {};
-  for (const k of spec.sum ?? []) out[k] = tot[k];
+  for (const k of [...(spec.sum ?? []), ...Object.keys(spec.minus ?? {})]) out[k] = tot[k];
   for (const [k, pair] of Object.entries(spec.ratio ?? {})) out[k] = val(pair);
   for (const [k, c] of Object.entries(spec.change ?? {})) {
     const now = val(c.now);

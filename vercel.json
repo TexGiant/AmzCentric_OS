@@ -26,6 +26,10 @@
       "schedule": "5,35 * * * *"
     },
     {
+      "path": "/api/cron/seller-sales",
+      "schedule": "20,50 * * * *"
+    },
+    {
       "path": "/api/cron/task-emails",
       "schedule": "*/15 * * * *"
     }
