@@ -35,6 +35,7 @@ import {
   Store,
   Tags,
   Target,
+  Receipt,
   ScrollText,
   UserCheck,
   Users,
@@ -113,6 +114,7 @@ export function Sidebar({
             { href: `/dashboard/${slug}/products`, label: "Products", icon: Package, perm: "products" },
             { href: `/dashboard/${slug}/funnel`, label: "Product funnel", icon: Filter, perm: "products" },
             { href: `/dashboard/${slug}/inventory`, label: "Stock & Prime", icon: Boxes, perm: "catalog_inventory" },
+            { href: `/dashboard/${slug}/fees`, label: "Amazon fees", icon: Receipt, perm: "fees" },
           ],
         },
         {

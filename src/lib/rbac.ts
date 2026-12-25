@@ -45,6 +45,7 @@ export const PERMS = [
   "leads", // future Leads / Audits / Sales / Marketing areas
   // Defined now, granted to nobody yet.
   "catalog_inventory", // Stock & Prime health (Seller Central): FBA stock by region, fast delivery, zip checks
+  "fees", // what Amazon charges the brand's seller account (sales, fees, reimbursements)
   "campaign_edit", // changing campaigns from the app (later: PPC + Brand managers, with approval)
 ] as const;
 export type Perm = (typeof PERMS)[number];
@@ -72,6 +73,7 @@ export const ROLE_PERMS: Record<Role, Perm[]> = {
     "hourly",
     "products",
     "catalog_inventory",
+    "fees",
     "hr.self",
   ],
   ppc_manager: [
@@ -197,6 +199,7 @@ export const BRAND_PAGES: Array<{ path: string; perm: Perm }> = [
   { path: "products", perm: "products" },
   { path: "funnel", perm: "products" },
   { path: "inventory", perm: "catalog_inventory" },
+  { path: "fees", perm: "fees" },
   { path: "meetings", perm: "meetings.view" },
   { path: "tasks", perm: "tasks.view" },
   { path: "actions", perm: "actions.view" },
