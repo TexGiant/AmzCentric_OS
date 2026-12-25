@@ -26,6 +26,7 @@ const TYPE_LABEL: Record<string, string> = {
   [REPORT.shipments]: "Shipments by state",
   [REPORT.searchCatalog]: "Search by shipping speed",
   [REPORT.salesTraffic]: "Sales & Traffic",
+  [REPORT.feePreview]: "Fee estimates",
 };
 
 type Account = { id: string; name: string; region: SpRegion; selling_partner_id: string; last_error: string | null; created_at: string };

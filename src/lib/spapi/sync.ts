@@ -1,4 +1,5 @@
 import "server-only";
+import { parseFeePreview } from "@/lib/charges/rules";
 import { addDays, todayUtc } from "@/lib/dates";
 import { createReport, getReport, getReportDocument, MAX_RETRY_WAIT_MS, SpApiError, type SpAccount } from "@/lib/spapi/client";
 import { parseSalesTraffic } from "@/lib/funnel/rules";
@@ -18,6 +19,7 @@ export const REPORT = {
   shipments: "GET_AMAZON_FULFILLED_SHIPMENTS_DATA_GENERAL",
   searchCatalog: "GET_BRAND_ANALYTICS_SEARCH_CATALOG_PERFORMANCE_REPORT",
   salesTraffic: "GET_SALES_AND_TRAFFIC_REPORT",
+  feePreview: "GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA",
 } as const;
 
 /**
@@ -57,7 +59,7 @@ export const brandAnalyticsEnabled = () => process.env.SPAPI_BRAND_ANALYTICS ===
 export type PlannedReport = { type: string; start: string | null; end: string | null; options?: Record<string, string>; times?: [string, string] };
 
 /** The reports one linked brand needs for `today` (newest first where it matters). */
-export function planReports(today: string, opts: { backfill?: boolean; brandAnalytics: boolean }): PlannedReport[] {
+export function planReports(today: string, opts: { backfill?: boolean; brandAnalytics: boolean; feePreview?: boolean }): PlannedReport[] {
   const yesterday = addDays(today, -1);
   const want: PlannedReport[] = [];
   const ledgerDays = opts.backfill ? [3, 2, 1].map((n) => addDays(today, -n)) : [yesterday];
@@ -65,6 +67,8 @@ export function planReports(today: string, opts: { backfill?: boolean; brandAnal
   want.push({ type: REPORT.reserved, start: today, end: today });
   // Max one month per shipments report, and Amazon allows 12 requests per 8 hours: one 28-day window a day.
   want.push({ type: REPORT.shipments, start: addDays(today, -28), end: yesterday, times: [day(addDays(today, -28)), day(yesterday, true)] });
+  // Estimated fees per unit: Amazon refreshes them every 72 hours and wants a window that reaches back at least that far.
+  if (opts.feePreview) want.push({ type: REPORT.feePreview, start: today, end: today, times: [new Date(Date.now() - 73 * 3_600_000).toISOString(), new Date().toISOString()] });
   if (!opts.brandAnalytics) return want;
   // Sales & Traffic by child ASIN: the ASIN rows cover the whole window, so ask for one day per report.
   for (const d of Array.from({ length: TRAFFIC_DAYS }, (_, i) => addDays(today, -(i + 1))))
@@ -76,6 +80,14 @@ export function planReports(today: string, opts: { backfill?: boolean; brandAnal
     w = { start: addDays(w.start, -7), end: addDays(w.end, -7) };
   }
   return want;
+}
+
+const FEE_PREVIEW_EVERY_DAYS = 3;
+/** Off until migration 0017 has run: there would be nowhere to store the report. */
+async function feePreviewReady(): Promise<boolean> {
+  const { error } = await createAdminClient().from("sp_fee_preview").select("sku").limit(1);
+  if (error) console.warn("fee preview not requested (has migration 0017 been run?)", error.message);
+  return !error;
 }
 
 /** `postponed`: reports not asked for because Amazon's request limit or the deadline was reached. */
@@ -95,9 +107,13 @@ export async function requestSellerReports(opts: { brands?: string[]; backfill?:
   const outOfTime = () => !!opts.deadline && Date.now() >= opts.deadline;
 
   const brandAnalytics = brandAnalyticsEnabled();
+  const feePreview = await feePreviewReady();
+  const allLinks = await links();
 
-  for (const l of await links(opts.brands)) {
-    const want = planReports(today, { backfill: opts.backfill, brandAnalytics });
+  for (const l of allLinks.filter((x) => !opts.brands?.length || opts.brands.includes(x.brand_slug))) {
+    const want = planReports(today, { backfill: opts.backfill, brandAnalytics, feePreview });
+    // The fee preview covers the whole seller account (once a day at most), so brands on the same account share one.
+    const sameStore = allLinks.filter((x) => x.account.id === l.account.id && x.marketplace_id === l.marketplace_id).map((x) => x.brand_slug);
     let trafficAsked = 0;
     for (const r of want) {
       if (r.type === REPORT.salesTraffic && trafficAsked >= TRAFFIC_PER_RUN) continue;
@@ -106,12 +122,11 @@ export async function requestSellerReports(opts: { brands?: string[]; backfill?:
         if (r.type === REPORT.salesTraffic) trafficAsked++;
         continue;
       }
-      const { data: existing } = await db
-        .from("sp_report_jobs")
-        .select("id")
-        .eq("brand_slug", l.brand_slug)
-        .eq("report_type", r.type)
-        .eq("data_start", r.start)
+      const jobs = db.from("sp_report_jobs").select("id").eq("report_type", r.type);
+      const { data: existing } = await (r.type === REPORT.feePreview
+        ? jobs.in("brand_slug", sameStore).gte("data_start", addDays(today, -(FEE_PREVIEW_EVERY_DAYS - 1)))
+        : jobs.eq("brand_slug", l.brand_slug).eq("data_start", r.start)
+      )
         .in("status", ["requested", "processing", "done", "empty"])
         .limit(1);
       if (existing?.length) {
@@ -161,13 +176,14 @@ export async function pollSellerReports(opts: { deadline?: number; brands?: stri
   const { data, error } = await q;
   if (error) throw new Error(error.message);
   const jobs = (data ?? []) as Job[];
-  const accounts = new Map((await links([...new Set(jobs.map((j) => j.brand_slug))])).map((l) => [l.brand_slug, l.account]));
+  const linkOf = new Map((await links([...new Set(jobs.map((j) => j.brand_slug))])).map((l) => [l.brand_slug, l]));
   const result: PollResult = { checked: 0, stored: 0, failed: 0, waiting: 0, errors: [] };
 
   for (const job of jobs) {
     if (opts.deadline && Date.now() > opts.deadline) break;
-    const account = accounts.get(job.brand_slug);
-    if (!account) continue;
+    const link = linkOf.get(job.brand_slug);
+    if (!link) continue;
+    const account = link.account;
     result.checked++;
     try {
       const rep = await getReport(account, job.report_id!, opts.deadline);
@@ -183,7 +199,7 @@ export async function pollSellerReports(opts: { deadline?: number; brands?: stri
         continue;
       }
       const text = await getReportDocument(account, rep.reportDocumentId, opts.deadline);
-      const saved = await storeReport(job, text);
+      const saved = await storeReport(job, text, link);
       await db
         .from("sp_report_jobs")
         .update({ status: saved ? "done" : "empty", document_id: rep.reportDocumentId, rows_saved: saved, error: null, processed_at: new Date().toISOString() })
@@ -220,7 +236,7 @@ async function insertChunks(table: string, rows: Record<string, unknown>[], onCo
 }
 
 /** Parse a downloaded report and replace the stored rows for its window. Returns rows saved. */
-async function storeReport(job: Job, text: string): Promise<number> {
+async function storeReport(job: Job, text: string, link: Link): Promise<number> {
   const db = createAdminClient();
   const brand = job.brand_slug;
   switch (job.report_type) {
@@ -288,6 +304,29 @@ async function storeReport(job: Job, text: string): Promise<number> {
           ordered_sales: r.sales,
           buy_box_pct: r.buyBoxPct,
         })),
+      );
+      return rows.length;
+    }
+    case REPORT.feePreview: {
+      const rows = parseFeePreview(text);
+      if (!rows.length) return 0; // keep the last estimates rather than wiping them
+      const snapshot = job.data_start ?? todayUtc();
+      await insertChunks(
+        "sp_fee_preview",
+        rows.map((r) => ({
+          sp_account_id: link.account.id,
+          marketplace_id: link.marketplace_id,
+          sku: r.sku,
+          asin: r.asin || null,
+          product_name: r.name || null,
+          currency: r.currency || null,
+          price: r.price,
+          referral_fee: r.referral,
+          fulfillment_fee: r.fulfillment,
+          total_fee: r.total,
+          snapshot_date: snapshot,
+        })),
+        "sp_account_id,marketplace_id,sku",
       );
       return rows.length;
     }

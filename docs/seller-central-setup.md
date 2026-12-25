@@ -11,10 +11,11 @@ Registration now happens in the **Solution Provider Portal** (https://solutionpr
 3. **Developer profile** (**Get started** once identity is verified):
    - **Contact information**: the company name, `https://amzcentric.com`, country, primary contact.
    - **Data access**: **Public developer**. The app serves several clients' seller accounts, which is what "public" means; it does not have to be listed in the Appstore.
-   - **Roles**: tick only these three. None is a restricted (PII) role, so the review is the standard one (about 1–2 weeks). Ticking a restricted role (e.g. Direct-to-Consumer Shipping, Tax Invoicing) adds a security audit and a call with Amazon, and the app doesn't need one.
-     - **Amazon Fulfillment**: inventory ledger by fulfillment center, reserved inventory.
+   - **Roles**: tick only these four. None is a restricted (PII) role, so the review is the standard one (about 1–2 weeks). Ticking a restricted role (e.g. Direct-to-Consumer Shipping, Tax Invoicing) adds a security audit and a call with Amazon, and the app doesn't need one.
+     - **Amazon Fulfillment**: inventory ledger by fulfillment center, reserved inventory, the FBA fee preview, and (North America and Far East) Amazon's charges.
      - **Inventory and Order Tracking**: Amazon-fulfilled shipments (date, SKU, ship-to state, shipping FC). Without a restricted role Amazon leaves buyer names and addresses out of the report, and the app doesn't store them.
      - **Brand Analytics**: Search Catalog Performance (search funnel by shipping speed, cart adds) and Sales & Traffic by ASIN (sessions, page views, units, Buy Box %) for the product funnel. Needs Brand Registry.
+     - **Finance and Accounting**: Amazon's charges in Europe, and everywhere from 27 August 2027, when Amazon removes the Finances API version the app uses. Its replacement needs this role. Balances also need it.
    - **Use cases**: see the text below.
    - **Security controls**: answer for how the team actually works. What the app itself does is listed below; questions about people and process (MFA on the team's accounts, who has access, incident response, staff training) only you can answer.
    - **Agreement**: read the Acceptable Use Policy and Data Protection Policy, tick the box, **Register**.
@@ -22,14 +23,14 @@ Registration now happens in the **Solution Provider Portal** (https://solutionpr
 
 **Use case text** (adjust freely):
 
-> AmzCentric is an Amazon agency. AmzCentric OS is our internal workspace for the client brands we manage; it is not sold or listed for other companies. Each client authorizes the app from their own Seller Central account. We use read-only reports to show the client's FBA stock by fulfillment center, reserved inventory, Amazon-fulfilled shipments aggregated by ship-to state and fulfillment center, Brand Analytics search performance by shipping speed, and sales and traffic by product for a funnel of each product. This lets our account managers spot stock that is placed far from demand and protect Prime fast-delivery eligibility. The app makes no changes to the seller account. We do not request or store buyer names, addresses or other personal data.
+> AmzCentric is an Amazon agency. AmzCentric OS is our internal workspace for the client brands we manage; it is not sold or listed for other companies. Each client authorizes the app from their own Seller Central account. We use read-only reports to show the client's FBA stock by fulfillment center, reserved inventory, Amazon-fulfilled shipments aggregated by ship-to state and fulfillment center, Brand Analytics search performance by shipping speed, sales and traffic by product for a funnel of each product, and the fees and charges Amazon posts to the account, totaled by day, charge type and SKU, so the client can see what selling each product costs. This lets our account managers spot stock that is placed far from demand and protect Prime fast-delivery eligibility. The app makes no changes to the seller account. We do not request or store buyer names, addresses or other personal data.
 
 **What the app does, for the security answers:**
-- Read-only: it only requests reports (Reports API) and never writes to a seller account.
+- Read-only: it only requests reports (Reports API) and reads financial events (Finances API), and never writes to a seller account.
 - Each seller's refresh token is encrypted at rest with AES-256-GCM (`src/lib/crypto.ts`); the key is a Vercel environment variable, never in code.
 - LWA credentials live only in Vercel environment variables.
 - All traffic is HTTPS (Vercel). The database is Supabase Postgres with row-level security; only admins can connect seller accounts or see the connection list, and every connection is written to the audit log.
-- Only aggregated stock and shipment data is stored (no buyer data). Shipment rows are kept per day × SKU × state × FC.
+- Only aggregated stock, shipment and charge data is stored (no buyer data, order IDs, or bank and payout details). Shipment rows are kept per day × SKU × state × FC.
 
 ## 2. Create the app
 
@@ -41,7 +42,7 @@ After the developer profile is approved, in the Solution Provider Portal choose 
 | API type | SP-API |
 | Application type | Production |
 | User access | Sellers |
-| Roles | the three above |
+| Roles | the ones Amazon granted, from the list above |
 | OAuth Login URI | `https://os.amzcentric.com/api/spapi/login` |
 | OAuth Redirect URI | `https://os.amzcentric.com/api/spapi/callback` |
 
@@ -72,9 +73,10 @@ Never paste these values into chat, email, GitHub or the docs.
 
 ## 4. Database
 
-Run these in the Supabase SQL editor, in order, if they haven't been run yet (both are safe to re-run):
+Run these in the Supabase SQL editor, in order, if they haven't been run yet (all are safe to re-run):
 - `supabase/migrations/0012_seller_central.sql` (after 0011)
 - `supabase/migrations/0015_product_funnel.sql` (after 0012; Sales & Traffic and cart adds for the Funnel page)
+- `supabase/migrations/0017_amazon_charges.sql` (after 0012; Amazon's charges and fee estimates for the Amazon fees page)
 
 ## 5. Connect each client
 
@@ -98,7 +100,8 @@ Run these in the Supabase SQL editor, in order, if they haven't been run yet (bo
   - the last 28 days of shipments by state (once a day; Amazon allows 12 of these every 8 hours)
   - with `SPAPI_BRAND_ANALYTICS=true`: last week's Search Catalog Performance (Sunday–Saturday)
   - with `SPAPI_BRAND_ANALYTICS=true`: up to 4 missing days of Sales & Traffic by ASIN, within the last 30 days
-- **Every 30 minutes** (`/api/cron/seller-central-poll`) it downloads finished reports.
+  - every 3 days: the FBA fee preview (Amazon's estimated fees per unit), once per seller account
+- **Every 30 minutes** (`/api/cron/seller-central-poll`) it downloads finished reports, then reads Amazon's charges day by day: the last 90 days at first, newest first, then each new day, with a few later re-reads because orders can post late.
 - Settings → Seller Central shows each brand's last report status, and **Sync now** (admins) runs both steps immediately.
 
 ## What Amazon doesn't provide
